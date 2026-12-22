@@ -1,0 +1,147 @@
+# ONTanalyzer configuration - copy to ONTanalyzer.conf (or ~/.config/ONTanalyzer/ONTanalyzer.conf) and edit.
+# This is a plain shell file: KEY=value, no spaces around "=". install.sh writes
+# config/ONTanalyzer.conf for you with the paths it found. Any setting can also be overridden
+# per run:  ONTanalyzer cleanreads ... --set MIN_LEN=500      (precedence: built-in default < config < command line)
+
+# ---------------------------------------------------------------- tool locations
+# install.sh fills this in with the path of every program it installed or that you pointed it to. You can also set any of
+# them by hand: an executable named here is used instead of the same program found in PATH.
+#ENV_BIN=/opt/ONTanalyzer/tools/env/bin                # conda env: python + matplotlib (+ the conda tools)
+#DORADO_BIN=/opt/ONTanalyzer/tools/dorado-2.1.1-linux-x64/bin/dorado
+#POD5_BIN=/opt/ONTanalyzer/tools/env/bin/pod5
+#SAMTOOLS_BIN=/opt/ONTanalyzer/tools/env/bin/samtools
+#NANOFILT_BIN=/opt/ONTanalyzer/tools/env/bin/NanoFilt
+#PORECHOP_BIN=/opt/ONTanalyzer/tools/Porechop-0.2.4/bin/porechop   # built by install.sh (not from conda)
+#BLASTN_BIN=/opt/ncbi-blast/bin/blastn
+#BLASTDBCMD_BIN=/opt/ncbi-blast/bin/blastdbcmd
+#UPDATE_BLASTDB_BIN=/opt/ncbi-blast/bin/update_blastdb.pl
+#FLYE_BIN=/opt/ONTanalyzer/tools/env/bin/flye
+#MAFFT_BIN=/opt/mafft/bin/mafft
+#FASTME_BIN=/opt/ONTanalyzer/tools/env/bin/fastme
+#CDHIT_BIN=/opt/ONTanalyzer/tools/env/bin/cd-hit-est
+#RAXMLNG_BIN=/opt/ONTanalyzer/tools/env/bin/raxml-ng
+#MRBAYES_BIN=/opt/ONTanalyzer/tools/env/bin/mb
+#MINIMAP2_BIN=/opt/ONTanalyzer/tools/env/bin/minimap2
+#QUAST_BIN=/opt/ONTanalyzer/tools/env/bin/quast.py
+#GFASTATS_BIN=/opt/ONTanalyzer/tools/env/bin/gfastats
+#INSPECTOR_BIN=/opt/ONTanalyzer/tools/env/bin/inspector.py
+#BUSCO_ENV_BIN=/opt/ONTanalyzer/tools/env_busco/bin      # BUSCO lives in its own conda environment (written by install.sh) ...
+#BUSCO_BIN=/opt/busco/bin/busco                          # ... or give the executable
+#MEGAN_DIR=/opt/ONTanalyzer/tools/megan                # contains tools/blast2rma, tools/rma2info
+
+# ---------------------------------------------------------------- general
+#THREADS=32                       # default: all available cores
+
+# ---------------------------------------------------------------- input folders (nested folders)
+# Every folder at any depth that directly holds the first module's input files (.pod5, BAM/FASTQ, FASTA/FASTQ, *.xml) is analysed on its own;
+# results go to <output>/<path below -i>/ (unit_map.tsv lists them). Folders called *_fail, *_skip, unclassified* and hidden folders are skipped.
+#INCLUDE_FAIL_SKIP=1              # also analyse *_fail / *_skip folders (or --include-fail-skip)
+#FLAT=1                           # cleanreads onwards: ONE run, one sample per sub-folder, as before (or --flat); not for basecalling
+#POOL=1                           # merge the reads into ONE sample (with --flat: of all folders) (or --pool)
+
+# ---------------------------------------------------------------- basecalling
+#KIT_NAME=SQK-NBD114-24           # sequencing / barcoding kit of the run (or --kit on the command line)
+#MULTIPLEXED=auto                 # auto = look the kit up (unknown kit -> ONTanalyzer asks); yes | no to force
+DORADO_MODEL=sup                  # 'sup' = automatically chosen super-accuracy model (needs internet the
+                                  # first time, or: dorado download --model sup)
+#DORADO_EXTRA=""                  # extra options for dorado basecaller / duplex
+#DORADO_DUPLEX_EXTRA=""           # extra options for dorado duplex only, e.g. "--device cuda:0"
+#DORADO_DUPLEX_RETRY_EXTRA="--batchsize 64"   # after a crash (segmentation fault ...) dorado duplex is run once more with these added; "" = no retry
+#DORADO_DEMUX_EXTRA=""            # extra options for dorado demux
+INCLUDE_UNCLASSIFIED=0            # 1 = also run duplex on the reads dorado could not assign to a barcode
+KEEP_INTERMEDIATE=0               # 1 = keep simplex calls, demux BAMs and pod5 subsets (large)
+
+# ---------------------------------------------------------------- cleanreads
+USE_PORECHOP=1                    # 0 = skip the porechop adapter-cleanup step
+MIN_Q=20                          # minimum mean read quality
+MIN_LEN=1000                      # minimum read length
+MIN_GC=0.01                       # minimum GC fraction
+MAX_GC=0.99                       # maximum GC fraction
+#CLEAN_POOL=1                     # loose files of the input folder are ONE sample instead of one sample per file
+
+# ---------------------------------------------------------------- which reads are blasted (MEGANise, TrEase)
+# Defaults when you set none of the three: MEGANise blasts a random 10 % of the reads, TrEase blasts ALL reads.
+# Setting any of them (even =100 for all reads) replaces that default. Use at most ONE below 100
+# (or the options --bestQ-percent / --longest-percent / --random-percent).
+#BEST_Q_PERCENT=50                # best X % by mean read quality (FASTQ input only; after cleanreads the FASTQ is used automatically)
+#LONGEST_PERCENT=50               # longest X % of the reads (FASTA or FASTQ)
+#RANDOM_PERCENT=100               # random X % of the reads (FASTA or FASTQ); 100 = all reads, also for MEGANise
+SUBSET_SEED=1                     # seed of the random subset
+
+# ---------------------------------------------------------------- MEGANise: the BLAST search
+#BLAST_DB=/path/to/blastdb/nt     # local database prefix (e.g. .../nt  -> nt.00.nin ...); or --blast-db
+BLAST_THREADS=4                   # blastn threads; or --blast-threads
+BLAST_MAX_TARGET_SEQS=10
+BLAST_EVALUE=10e-30
+#BLAST_EXTRA=""
+
+# ---------------------------------------------------------------- MEGANise
+# No MEGAN mapping db is needed: MEGANise reads the TaxIDs of the BLAST hits from BLAST_DB (see the BLAST search above)
+# and writes them to <MEGANise folder>/acc2taxid.tsv  (Accession<TAB>TaxID, no header)
+MEGAN_TAXA_OPTION=-s2t            # blast2rma option that receives acc2taxid.tsv (-a2t = accession-to-taxonomy file)
+MEGAN_BLAST_MODE=BlastN           # BlastN for NT searches
+MEGAN_READS=long                  # long | short   (long: long-read LCA)
+MEGAN_ASSIGN=readCount            # readCount = the NUMBER OF READS per taxon (default) | alignedBases = nucleotides   (or --assign)
+MEGAN_SUMMARY=1                   # 1 = write <sample>.summary.txt next to each .rma6:  rma2info -i <sample>.rma6 $MEGAN_SUMMARY_ARGS > <sample>.summary.txt
+MEGAN_SUMMARY_ARGS="-m -c2c Taxonomy -n true -s"
+MEGAN_READ_LEVEL=0                # 1 = also verify every single read name inside the .rma6 (slower)
+#MEGAN_IMPORT_ARGS="-ms 50 -me 0.01 -top 10"   # extra blast2rma options
+
+# ---------------------------------------------------------------- GENOMise (assembly; the module was called 'flye' before 1.0.0)
+FLYE_ITERATIONS=3                 # polishing iterations after assembly (flye -i); or --flye-iterations
+FLYE_META=0                       # 1 = metagenome mode (flye --meta); or --meta on the command line
+#FLYE_THREADS=12                  # default: your -t / THREADS if you set one, otherwise 12; or --flye-threads
+FLYE_READ_TYPE=nano-hq            # nano-hq (duplex / Q20+ reads) | nano-raw | nano-corr
+FLYE_CLEAN_INPUT=fastq            # what the assembly reads after cleanreads: fastq or fasta (both hold all clean reads)
+#FLYE_PER_FILE=1                  # every file of a folder is assembled on its own instead of all files together
+#FLYE_EXTRA=""                    # any extra flye options
+# -- remove contaminant reads before the assembly: two ways (can be combined; they run before everything else)
+# (1) your own contaminant genomes (FASTA): minimap2 -x map-ont, then seqkit removes the reads. Needs minimap2 and seqkit.
+#CONTAM_FASTA=/path/contaminants.fasta     # or --contam-fasta
+#CONTAM_MIN_MAPQ=20               # a hit counts when its mapping quality is >= this               (--contam-min-mapq)
+#CONTAM_MIN_IDENTITY=0.85         # ... and matches / alignment length >= this; 0 = no identity filter, minimap2 then runs without -c (faster)
+#CONTAM_MIN_FRACTION=0.5          # a read is removed when the hits cover >= this fraction of it   (--contam-min-fraction)
+#KEEP_CONTAM_READS=1              # also save the removed reads in <sample>/contamination/        (--keep-contam-reads)
+# (2) contaminant taxa: blastn of EVERY read against BLAST_DB (slow), MEGAN assignment; reads assigned to the taxa or below are removed.
+#     Needs BLAST_DB (nt), MEGAN_DIR and the NCBI taxonomy (online, or CONTAM_TAXDUMP). Names or TaxIDs, separated by commas.
+#CONTAM_TAXA="Bacteria,Homo sapiens,9606"  # or --contam-taxa
+#CONTAM_TAXDUMP=/path/taxdump              # unpacked taxdump.tar.gz (nodes.dmp, names.dmp): no internet needed; or --taxdump
+#                                          # https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz
+# -- assemble mitochondria and plastids first (organelles/ sub-folder), remove their reads, then assemble the rest
+#ASSEMBLE_ORGANELLES=1            # or --assemble-organelles; needs ORGANELLE_TAXON and/or REF_MITO / REF_CHLO (they can be combined)
+#ORGANELLE_TAXON="Zea mays"       # NCBI RefSeq organelle genomes of this taxon (name or TaxID) are downloaded (a higher rank is used when it has none)
+#REF_MITO=/path/to/mito.fasta     # your own references (--ref-mito / --ref-chlo); the assembly is compared with them afterwards
+#REF_CHLO=/path/to/chloroplast.fasta
+#ORGANELLE_MAX_REFS=20            # most genomes downloaded per organelle type
+#ORGANELLE_CACHE=/path/to/cache   # default: <output>/organelle_references
+#ORGANELLE_BAIT_MIN_FRAC=0.5      # a read is bait when this fraction of it aligns to a reference ...
+#ORGANELLE_BAIT_MIN_ALN=1000      # ... with at least this many aligned bases
+#ORGANELLE_EXCLUDE_MIN_FRAC=0.9   # a read leaves the genome data set when this fraction of it aligns to the assembled organelles ...
+#ORGANELLE_EXCLUDE_MIN_IDENT=0.9  # ... with at least this identity (partly matching reads - NUMTs / NUPTs - stay)
+# -- assembly quality
+#GENOMISE_QUAST=1                 # --skip-quast
+#GENOMISE_GFASTATS=1              # --skip-gfastats
+#GENOMISE_INSPECTOR=1             # --skip-inspector
+#GENOMISE_BUSCO=1                 # --skip-busco
+#QUAST_REFERENCE=/path/ref.fasta  # optional reference for QUAST (--reference)
+#BUSCO_LINEAGE=fungi_odb10        # a BUSCO dataset name (--busco-lineage); empty = BUSCO --auto-lineage
+#BUSCO_DOWNLOAD_PATH=/path/busco_downloads   # where BUSCO keeps its datasets (--busco-download-path); downloaded at first use
+
+# ---------------------------------------------------------------- TrEase (uses BLAST_DB, BLAST_THREADS, BLAST_EVALUE, BLAST_EXTRA from above)
+PHY_FLANK_PERCENT=5               # subject sequence kept on each side of the aligned region, % of the query length
+#PHY_MAFFT_EXTRA=""               # extra mafft options (mafft --auto --adjustdirection is always used)
+PHY_MAX_GAP_PERCENT=80            # after the MSA is cropped to the first query sequence, sequences with MORE than this % gaps are removed (or --max-gap-percent N)
+PHY_FASTME_MODEL=T                # FastME DNA model, used as  fastme -d<model>:  T = TN93 (default), 4 = F84, K = K2P, J = JC69, p = p-distance, L = LogDet
+PHY_BOOTSTRAP=1000                # bootstrap replicates (fastme -b); shown as percent on the inner nodes; 0 = no bootstrap; or --bootstrap N
+#PHY_FASTME_SEED=1               # seed of the bootstrap (fastme -z)
+#PHY_FASTME_EXTRA=""              # extra FastME options
+PHY_TREE_METHODS=fastme           # one or more, in priority order: fastme,raxml-ng,mrbayes (or --tree fastme,raxml-ng). The FIRST tree gives the topology
+PHY_MERGE_SUPPORT=1               # more than one method: write the support values of all methods onto the first tree as percentages,
+                                  # e.g. 100/087/034 (XXX = clade not in that tree, --- = clade without a value); 0 = off (--no-merge-support)
+RAXML_MODEL=GTR+I+G               # raxml-ng --model ; bootstrap replicates: RAXML_BOOTSTRAP (default PHY_BOOTSTRAP = 1000)
+#MRBAYES_NST=6                    # GTR = nst=6
+#MRBAYES_RATES=equal              # equal (plain GTR) | gamma | invgamma | propinv
+MRBAYES_NGEN=5000000              # generations (--mrbayes-ngen)
+MRBAYES_BURNIN=0.30               # burn-in fraction, 0.30 or 30 (--mrbayes-burnin)
+#MRBAYES_NRUNS=2  MRBAYES_NCHAINS=4  MRBAYES_SAMPLEFREQ=1000  MRBAYES_EXTRA=""   # ASDSF > 0.01 gives a convergence warning
+#PHY_MAX_SEQS_WARN=3000           # warn when more sequences than this go into the alignment

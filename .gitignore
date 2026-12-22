@@ -1,0 +1,4 @@
+tools/
+config/ONTanalyzer.conf
+__pycache__/
+*.pyc

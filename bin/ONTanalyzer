@@ -1,0 +1,498 @@
+#!/usr/bin/env bash
+# ONTanalyzer - ONT pod5 -> basecalling -> cleanreads -> (MEGANise | GENOMise | TrEase)
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+export ONTANALYZER_HOME="$(cd "$(dirname "$SELF")/.." && pwd)"
+# shellcheck disable=SC1091
+. "$ONTANALYZER_HOME/lib/common.sh"
+# shellcheck disable=SC1091
+. "$ONTANALYZER_HOME/lib/check.sh"
+# shellcheck disable=SC1091
+. "$ONTANALYZER_HOME/lib/help.sh"
+VERSION="$(cat "$ONTANALYZER_HOME/VERSION" 2>/dev/null || echo dev)"
+ORIG_CMDLINE="$*"
+
+# MODULES are the internal steps: the user-facing module MEGANise = the BLAST search (blast.sh) + the MEGAN import (MEGANise.sh)
+MODULES="basecalling cleanreads blast MEGANise GENOMise TrEase"
+W_FULL="basecalling-cleanreads-MEGANise"          # = the stand-alone package MEGANiseONT
+W_CLEAN="cleanreads-MEGANise"
+W_ASM="basecalling-cleanreads-GENOMise"           # = GENOMiseONT
+W_PHY="basecalling-cleanreads-TrEase"          # = ONTrEase
+W_BC="basecalling-cleanreads"                     # = ONT2cleanDuplex
+
+# the help texts (--help / -h, per module and per workflow) are in lib/help.sh
+usage() { help_main; }
+
+# canonical, case-insensitive names
+canon() {
+  case "${1,,}" in
+    basecalling) echo basecalling;; cleanreads) echo cleanreads;; meganise) echo MEGANise;; genomise) echo GENOMise;; trease) echo TrEase;;
+    all|meganiseont|"${W_FULL,,}") echo "$W_FULL";; "${W_CLEAN,,}") echo "$W_CLEAN";;
+    genomiseont) echo "$W_ASM";; ontrease|"${W_PHY,,}") echo "$W_PHY";; ont2cleanduplex) echo "$W_BC";;
+    "${W_ASM,,}") echo "$W_ASM";; "${W_BC,,}") echo "$W_BC";;
+    check|report|workflows|workflow|version|--version|help|-h|--help|--help-all|help-all) echo "${1,,}";;
+    *) echo "";;
+  esac
+}
+workflow_chain() {
+  case "$1" in
+    "$W_FULL")  echo "basecalling cleanreads blast MEGANise";;
+    "$W_CLEAN") echo "cleanreads blast MEGANise";;
+    "$W_ASM")   echo "basecalling cleanreads GENOMise";;
+    "$W_PHY")   echo "basecalling cleanreads TrEase";;
+    "$W_BC")    echo "basecalling cleanreads";;
+    *) echo "";;
+  esac
+}
+
+# --option=value  ->  --option value
+_args=()
+for _a in "$@"; do
+  case "$_a" in --*=*) _args+=("${_a%%=*}" "${_a#*=}");; *) _args+=("$_a");; esac
+done
+set -- "${_args[@]+"${_args[@]}"}"
+
+[ $# -ge 1 ] || { usage; exit 1; }
+CMD="$(canon "$1")"; [ -n "$CMD" ] || { echo "unknown command: $1" >&2; usage; exit 1; }
+shift
+WF=""
+case "$CMD" in
+  -h|--help|help) if [ $# -ge 1 ] && [ -n "$(canon "$1")" ]; then help_topic "$(canon "$1")"; else help_main; fi; exit 0;;
+  --help-all|help-all) help_all; exit 0;;
+  version|--version) echo "ONTanalyzer $VERSION"; exit 0;;
+  workflows) case "${1:-}" in -h|--help) help_topic workflows; exit 0;; esac
+             printf '%-36s %s\n' "$W_FULL" "= MEGANiseONT  (also: all)" "$W_CLEAN" "" "$W_ASM" "= GENOMiseONT" "$W_PHY" "= ONTrEase" "$W_BC" "= ONT2cleanDuplex"; exit 0;;
+  workflow) case "${1:-}" in -h|--help) help_topic workflows; exit 0;; esac
+            [ $# -ge 1 ] || die "usage: ONTanalyzer workflow <name> ...   (names: ONTanalyzer workflows)"
+            WF="$(canon "$1")"; shift
+            [ -n "$(workflow_chain "$WF")" ] || die "unknown workflow (see: ONTanalyzer workflows)"
+            CMD=workflow;;
+  check|report) ;;
+esac
+if [ -n "$(workflow_chain "$CMD")" ]; then WF="$CMD"; CMD=workflow; fi
+if [ "$CMD" = workflow ]; then CHAIN="$(workflow_chain "$WF")"
+elif [ "$CMD" = check ]; then
+  CHAIN="$MODULES"
+  if [ $# -ge 1 ] && [[ "$1" != -* ]]; then
+    c="$(canon "$1")"
+    if [ "$c" = MEGANise ]; then CHAIN="blast MEGANise"
+    elif [[ " $MODULES " == *" $c "* ]]; then CHAIN="$c"
+    elif [ -n "$(workflow_chain "$c")" ]; then CHAIN="$(workflow_chain "$c")"
+    else die "check: unknown module/workflow '$1'"; fi
+    shift
+  fi
+elif [ "$CMD" = report ]; then CHAIN="$MODULES"
+elif [ "$CMD" = MEGANise ]; then CHAIN="blast MEGANise"      # refined below once the input is known (XML input: import only)
+else CHAIN="$CMD"; fi
+
+REST_ARGS=("$@")
+INPUT="" OUTDIR="" NAME="" CONFIG="" FASTA_DIR="" DRY_RUN=0 NO_REPORT=0
+overrides=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i|--input|--pod5|--bam|--fastq|--fasta|--xml|--xml-dir) INPUT="${2:?}"; shift 2;;
+    -o|--outdir)    OUTDIR="${2:?}"; shift 2;;
+    -n|--name)      NAME="${2:?}"; shift 2;;
+    -c|--config)    CONFIG="${2:?}"; shift 2;;
+    -t|--threads)   overrides+=("THREADS=${2:?}"); shift 2;;
+    --kit|--kit-name) overrides+=("KIT_NAME=${2:?}"); shift 2;;
+    --multiplexed)  case "${2:?}" in yes|no) overrides+=("MULTIPLEXED=$2");; *) die "--multiplexed takes yes or no";; esac; shift 2;;
+    --flat)         overrides+=("FLAT=1"); shift;;
+    --pool)         overrides+=("POOL=1"); shift;;
+    --include-fail-skip) overrides+=("INCLUDE_FAIL_SKIP=1"); shift;;
+    --blast-db)     overrides+=("BLAST_DB=${2:?}"); shift 2;;
+    --blast-threads) overrides+=("BLAST_THREADS=${2:?}"); shift 2;;
+    --blast-only)   overrides+=("BLAST_ONLY=1"); shift;;
+    --min-q)        overrides+=("MIN_Q=${2:?}"); shift 2;;
+    --min-len)      overrides+=("MIN_LEN=${2:?}"); shift 2;;
+    --bestQ-percent) overrides+=("BEST_Q_PERCENT=${2:?}"); shift 2;;
+    --longest-percent) overrides+=("LONGEST_PERCENT=${2:?}"); shift 2;;
+    --random-percent) overrides+=("RANDOM_PERCENT=${2:?}"); shift 2;;
+    --seed)         overrides+=("SUBSET_SEED=${2:?}"); shift 2;;
+    --assign)       case "${2:?}" in readCount|alignedBases) overrides+=("MEGAN_ASSIGN=$2");; *) die "--assign takes readCount or alignedBases";; esac; shift 2;;
+    --flank-percent) overrides+=("PHY_FLANK_PERCENT=${2:?}"); shift 2;;
+    --bootstrap)    overrides+=("PHY_BOOTSTRAP=${2:?}"); shift 2;;
+    --max-gap-percent) overrides+=("PHY_MAX_GAP_PERCENT=${2:?}"); shift 2;;
+    --tree|--tree-methods) overrides+=("PHY_TREE_METHODS=${2,,}"); shift 2;;
+    --no-merge-support) overrides+=("PHY_MERGE_SUPPORT=0"); shift;;
+    --fastme-model) overrides+=("PHY_FASTME_MODEL=${2:?}"); shift 2;;
+    --raxml-model)  overrides+=("RAXML_MODEL=${2:?}"); shift 2;;
+    --mrbayes-ngen) overrides+=("MRBAYES_NGEN=${2:?}"); shift 2;;
+    --mrbayes-burnin) overrides+=("MRBAYES_BURNIN=${2:?}"); shift 2;;
+    --model)        overrides+=("DORADO_MODEL=${2:?}"); shift 2;;
+    --keep-intermediate) overrides+=("KEEP_INTERMEDIATE=1"); shift;;
+    --include-unclassified) overrides+=("INCLUDE_UNCLASSIFIED=1"); shift;;
+    --meta)         overrides+=("FLYE_META=1"); shift;;
+    --flye-threads) overrides+=("FLYE_THREADS=${2:?}"); shift 2;;
+    --flye-iterations) overrides+=("FLYE_ITERATIONS=${2:?}"); shift 2;;
+    --flye-reads)   overrides+=("FLYE_READ_TYPE=${2:?}"); shift 2;;
+    --flye-per-file) overrides+=("FLYE_PER_FILE=1"); shift;;
+    --contam-fasta) overrides+=("CONTAM_FASTA=${2:?}"); shift 2;;
+    --contam-min-mapq) overrides+=("CONTAM_MIN_MAPQ=${2:?}"); shift 2;;
+    --contam-min-identity) overrides+=("CONTAM_MIN_IDENTITY=${2:?}"); shift 2;;
+    --contam-min-fraction) overrides+=("CONTAM_MIN_FRACTION=${2:?}"); shift 2;;
+    --keep-contam-reads) overrides+=("KEEP_CONTAM_READS=1"); shift;;
+    --contam-taxa)  overrides+=("CONTAM_TAXA=${2:?}"); shift 2;;
+    --taxdump)      overrides+=("CONTAM_TAXDUMP=${2:?}"); shift 2;;
+    --assemble-organelles) overrides+=("ASSEMBLE_ORGANELLES=1"); shift;;
+    --organelle-taxon) overrides+=("ORGANELLE_TAXON=${2:?}"); shift 2;;
+    --ref-mito)     overrides+=("REF_MITO=${2:?}"); shift 2;;
+    --ref-chlo)     overrides+=("REF_CHLO=${2:?}"); shift 2;;
+    --organelle-max-refs) overrides+=("ORGANELLE_MAX_REFS=${2:?}"); shift 2;;
+    --organelle-cache) overrides+=("ORGANELLE_CACHE=${2:?}"); shift 2;;
+    --busco-lineage) overrides+=("BUSCO_LINEAGE=${2:?}"); shift 2;;
+    --busco-download-path) overrides+=("BUSCO_DOWNLOAD_PATH=${2:?}"); shift 2;;
+    --reference)    overrides+=("QUAST_REFERENCE=${2:?}"); shift 2;;
+    --skip-quast)   overrides+=("GENOMISE_QUAST=0"); shift;;
+    --skip-gfastats) overrides+=("GENOMISE_GFASTATS=0"); shift;;
+    --skip-inspector) overrides+=("GENOMISE_INSPECTOR=0"); shift;;
+    --skip-busco)   overrides+=("GENOMISE_BUSCO=0"); shift;;
+    --fasta-dir)    FASTA_DIR="${2:?}"; shift 2;;
+    --set)          [[ "${2:-}" == *=* ]] || die "--set needs KEY=VALUE"; overrides+=("$2"); shift 2;;
+    --no-report)    NO_REPORT=1; shift;;
+    --force)        overrides+=("FORCE=1"); shift;;
+    --dry-run)      DRY_RUN=1; shift;;
+    -h|--help)      if [ "$CMD" = workflow ]; then help_topic "$WF"; else help_topic "$CMD"; fi; exit 0;;
+    SQK-*|VSK-*|PCB-*|EXP-*|FLO-*) die "unexpected '$1' - a kit name must follow --kit (e.g. --kit $1); the option before it takes no value, or --kit is missing";;
+    *) die "unknown option: $1 (see: ONTanalyzer --help)";;
+  esac
+done
+export DRY_RUN
+
+[ -z "$CONFIG" ] || [ -f "$CONFIG" ] || die "config file not found: $CONFIG"
+load_config
+for kv in "${overrides[@]+"${overrides[@]}"}"; do export "${kv%%=*}=${kv#*=}"; done
+set_defaults
+# the default subset: MEGANise blasts a random 10 % of the reads, TrEase all reads - unless the user chose a subset (even 100)
+case " $CHAIN " in
+  *" blast "*) if [ "$SUBSET_GIVEN" = 0 ]; then RANDOM_PERCENT=10; export RANDOM_PERCENT; fi;;
+esac
+setup_path
+
+# ---- check / report ---------------------------------------------------------------
+if [ "$CMD" = check ]; then run_checks "$CHAIN"; exit $?; fi
+if [ "$CMD" = report ]; then
+  [ -n "$OUTDIR" ] || die "report: give the output folder of the run:  ONTanalyzer report -o /path/to/results"
+  [ -d "$OUTDIR" ] || die "report: not a folder: $OUTDIR"
+  need_tool python3
+  exec python3 -I "$LIB/report.py" all --outdir "$(cd "$OUTDIR" && pwd)"
+fi
+
+# which reads are blasted: at most one subset may be chosen (fail now, not after hours of basecalling)
+case " $CHAIN " in *" blast "*|*" TrEase "*) validate_subset;; esac
+
+# ---- option checks that must fail early ---------------------------------------------------------
+case " $CHAIN " in
+  *" TrEase "*)
+    _m=""; _seen=" "
+    IFS=',' read -ra _tm <<< "${PHY_TREE_METHODS// /}"
+    for x in "${_tm[@]}"; do
+      case "$x" in fastme|raxml-ng|mrbayes) ;; raxml) x=raxml-ng;; "") continue;; *) die "--tree: unknown method '$x' (fastme, raxml-ng, mrbayes)";; esac
+      [[ "$_seen" == *" $x "* ]] || { _m+="${_m:+,}$x"; _seen+="$x "; }
+    done
+    [ -n "$_m" ] || _m=fastme
+    PHY_TREE_METHODS="$_m"; export PHY_TREE_METHODS;;
+esac
+case " $CHAIN " in
+  *" GENOMise "*)
+    if [ -n "$CONTAM_FASTA" ]; then is_dry || [ -s "$CONTAM_FASTA" ] || die "--contam-fasta file not found or empty: $CONTAM_FASTA"; fi
+    if [ -n "$CONTAM_TAXA" ]; then
+      [ -n "$BLAST_DB" ] || die "--contam-taxa needs the BLAST database (nt) that holds the taxa: --blast-db /path/to/nt (or BLAST_DB in the config)"
+      [ -n "$MEGAN_DIR" ] || die "--contam-taxa needs MEGAN: MEGAN_DIR in the config file (folder that contains tools/blast2rma; ./install.sh installs it)"
+    elif [ -n "$CONTAM_TAXDUMP" ]; then warn "--taxdump is only used together with --contam-taxa - ignored"; fi
+    if [ "$ASSEMBLE_ORGANELLES" = 1 ]; then
+      [ -n "$ORGANELLE_TAXON$REF_MITO$REF_CHLO" ] || die "--assemble-organelles needs references: --organelle-taxon NAME (downloaded from NCBI), --ref-mito FILE and/or --ref-chlo FILE"
+      for _f in "$REF_MITO" "$REF_CHLO"; do [ -z "$_f" ] || [ -s "$_f" ] || die "organelle reference not found: $_f"; done
+    elif [ -n "$ORGANELLE_TAXON$REF_MITO$REF_CHLO" ]; then
+      warn "--organelle-taxon / --ref-mito / --ref-chlo are only used together with --assemble-organelles - ignored"
+    fi;;
+esac
+[ "$FLAT" != 1 ] || [ "${CHAIN%% *}" != basecalling ] || die "--flat is not available for basecalling: every folder that holds .pod5 files is analysed on its own (use --flat from cleanreads on)"
+
+# ---- kit: is it a multiplexing (barcoding) kit? ----------------------------------------
+needs_kit=0; for m in $CHAIN; do case "$m" in basecalling|cleanreads) needs_kit=1;; esac; done
+if [ "$needs_kit" = 1 ]; then
+  [ -n "$KIT_NAME" ] || die "no sequencing kit given: use --kit <name> (e.g. --kit SQK-NBD114-24) or KIT_NAME in the config"
+  case "${MULTIPLEXED,,}" in
+    yes|no) ;;
+    *) guess="$(kit_multiplexed "$KIT_NAME")"
+       if [ "$guess" != unknown ]; then MULTIPLEXED="$guess"
+       elif [ -t 0 ] && [ -t 2 ]; then
+         while :; do
+           printf 'ONTanalyzer does not know the kit "%s". Is it a barcoded (multiplexing) kit? [y/n]: ' "$KIT_NAME" >&2
+           read -r ans || ans=""
+           case "${ans,,}" in y|yes) MULTIPLEXED=yes; break;; n|no) MULTIPLEXED=no; break;; esac
+         done
+       else die "unknown kit '$KIT_NAME': tell me whether it is barcoded (multiplexing) with --multiplexed yes or --multiplexed no"
+       fi;;
+  esac
+  MULTIPLEXED="${MULTIPLEXED,,}"; export MULTIPLEXED KIT_NAME
+fi
+
+# ---- paths ---------------------------------------------------------------------
+chain_has_asm=0; for m in $CHAIN; do [ "$m" = GENOMise ] && chain_has_asm=1; done
+if [ -z "$OUTDIR" ] && [ "$chain_has_asm" = 1 ]; then   # default output folder of assembly runs
+  if [ "$FLYE_META" = 1 ]; then OUTDIR="metaGENOMise_out"; else OUTDIR="GENOMise_out"; fi
+  log "no -o given: results go to ./$OUTDIR"
+fi
+[ -n "$OUTDIR" ] || die "output folder missing: use -o /path/to/results"
+mkdir -p "$OUTDIR"; OUTDIR="$(cd "$OUTDIR" && pwd)"
+NAME_GIVEN=0; [ -z "$NAME" ] || NAME_GIVEN=1
+[ -n "$NAME" ] || NAME="$(basename "$OUTDIR")"
+NAME="${NAME// /_}"
+BASECALL_DIR="$OUTDIR/01_basecalling"; CLEAN_DIR="$OUTDIR/02_cleanreads"
+BLAST_DIR="$OUTDIR/03_MEGANise/blast_xml"; MEGAN_OUT="$OUTDIR/03_MEGANise"; PHY_DIR="$OUTDIR/03_TrEase"
+# GENOMise on its own with -i: the assemblies go straight into the output folder (<outdir>/<sample>/); in a chain, into 03_GENOMise
+if [ "$CHAIN" = GENOMise ] && [ -n "$INPUT" ]; then GENOMISE_DIR="$OUTDIR"; else GENOMISE_DIR="$OUTDIR/03_GENOMise"; fi
+
+if [ -n "$INPUT" ]; then
+  [ -e "$INPUT" ] || is_dry || die "input not found: $INPUT"
+  if [ -e "$INPUT" ]; then INPUT="$(cd "$(dirname "$INPUT")" && pwd)/$(basename "$INPUT")"; fi
+fi
+if [ -n "$FASTA_DIR" ]; then
+  [ -d "$FASTA_DIR" ] || is_dry || die "FASTA folder not found: $FASTA_DIR"
+  FASTA_DIR="$(cd "$FASTA_DIR" 2>/dev/null && pwd || echo "$FASTA_DIR")"
+fi
+
+# --blast-only inside a workflow: the chain stops after the BLAST XML
+if [ "$CMD" = workflow ] && [ "${BLAST_ONLY:-0}" = 1 ]; then
+  case " $CHAIN " in *" MEGANise "*) CHAIN="${CHAIN% MEGANise}"; log "--blast-only: the workflow stops after the BLAST XML files";; *) die "--blast-only only applies to workflows that contain MEGANise";; esac
+fi
+# ---- the module MEGANise: BLAST + import for FASTA/FASTQ input, import only for BLAST XML input ---------------
+if [ "$CMD" = MEGANise ]; then
+  _has_seq=0; _has_xml=0
+  if [ -n "$INPUT" ] && [ -f "$INPUT" ]; then
+    case "$INPUT" in *.xml|*.xml.gz) _has_xml=1;; *) _has_seq=1;; esac
+  elif [ -n "$INPUT" ] && [ -d "$INPUT" ]; then
+    [ -z "$(find "$INPUT" -type f \( -name '*.fasta' -o -name '*.fa' -o -name '*.fna' -o -name '*.fastq' -o -name '*.fq' -o -name '*.fasta.gz' -o -name '*.fa.gz' -o -name '*.fna.gz' -o -name '*.fastq.gz' -o -name '*.fq.gz' \) -print -quit 2>/dev/null)" ] || _has_seq=1
+    [ -z "$(find "$INPUT" -type f -name '*.xml' -print -quit 2>/dev/null)" ] || _has_xml=1
+  else _has_seq=1; fi
+  if [ "$_has_xml" = 1 ] && [ "$_has_seq" = 0 ]; then
+    CHAIN="MEGANise"; log "MEGANise: the input holds BLAST XML files - the BLAST search is skipped, only the MEGAN import runs"
+  elif [ "$_has_xml" = 1 ] && [ "$_has_seq" = 1 ] && [ -z "$FASTA_DIR" ]; then
+    die "MEGANise: the input folder holds both BLAST XML and FASTA/FASTQ files - give only one kind (or use --fasta-dir with the XML folder as -i)"
+  fi
+  if [ "${BLAST_ONLY:-0}" = 1 ]; then
+    [ "$CHAIN" != MEGANise ] || die "--blast-only needs FASTA/FASTQ input (this input holds BLAST XML files)"
+    CHAIN="blast"
+  fi
+fi
+
+# ---- nested input folders: one analysis per folder that holds the first module's input files ---------------------
+FIRST="${CHAIN%% *}"
+case "$FIRST" in basecalling) UKIND=pod5;; cleanreads) UKIND=reads;; blast|TrEase|GENOMise) UKIND=seqs;; MEGANise) UKIND=xml;; esac
+export NO_SUBDIRS=0 FOLDER_AS_SAMPLE="${FOLDER_AS_SAMPLE:-0}"
+find_units_note() { case "$UKIND" in pod5) echo ".pod5";; reads) echo "BAM/FASTQ";; seqs) echo "FASTA/FASTQ";; xml) echo "BLAST XML";; esac; }
+
+write_unit_map() {   # uses UNITS, UNIT_OUT, UNIT_NAME, UNIT_STATUS
+  local i n; { printf 'output_folder\tinput_folder\tinput_files\tname\tstatus\n'
+    for i in "${!UNITS[@]}"; do
+      case "$UKIND" in pod5) n="$(find "${UNITS[$i]}" -maxdepth 1 -type f -name '*.pod5' | wc -l)";; *) n="$(find "${UNITS[$i]}" -maxdepth 1 -type f | wc -l)";; esac
+      printf '%s\t%s\t%s\t%s\t%s\n' "${UNIT_OUT[$i]#"$OUTDIR"/}" "${UNITS[$i]}" "$n" "${UNIT_NAME[$i]}" "${UNIT_STATUS[$i]:-pending}"
+    done; } > "$OUTDIR/unit_map.tsv"
+}
+
+if [ "${ONTANALYZER_UNIT:-0}" = 1 ]; then
+  [ ! -d "${INPUT:-/nonexistent}" ] || NO_SUBDIRS=1
+elif [ -n "$INPUT" ] && [ -d "$INPUT" ]; then
+  if [ "$FLAT" = 1 ]; then
+    log "--flat: the input folder is processed as ONE run (sub-folders are not split into separate analyses)"
+  else
+    # the output folder is not searched for input (when it lies inside the input folder) - unless the input is itself inside it
+    case "$INPUT/" in "$OUTDIR"/*) UNIT_EXCLUDE="";; *) UNIT_EXCLUDE="$OUTDIR";; esac; export UNIT_EXCLUDE
+    mapfile -t UNITS < <(find_units "$INPUT" "$UKIND")
+    [ "${#UNITS[@]}" -gt 0 ] || die "no $(find_units_note) files found in $INPUT or in any folder below it (use --flat if the files are meant to be read from the folder itself in another way)"
+    if [ "${#UNITS[@]}" = 1 ]; then
+      # a single folder with input files (even deep inside): the results go straight into OUTDIR, as for a plain folder
+      [ "${UNITS[0]}" = "$INPUT" ] || { log "$(find_units_note) files found in: ${UNITS[0]}"; [ "$UKIND" != reads ] || FOLDER_AS_SAMPLE=1; }
+      INPUT="${UNITS[0]}"; NO_SUBDIRS=1
+    else
+      is_dry || { run_checks "$CHAIN" >/dev/null || { run_checks "$CHAIN"; echo; echo "Fix the items above, then rerun."; exit 1; }; }
+      top="$(basename "$INPUT")"
+      for u in "${UNITS[@]}"; do [ "$(unit_rel_clean "${u#"$INPUT"/}")" != "$top" ] || top="${top}_top"; done
+      declare -A _relseen=(); UNIT_OUT=(); UNIT_NAME=(); UNIT_STATUS=(); UNIT_SUB=()
+      for i in "${!UNITS[@]}"; do
+        u="${UNITS[$i]}"
+        if [ "$u" = "$INPUT" ]; then rel="$top"; UNIT_SUB[$i]=0; else rel="$(unit_rel_clean "${u#"$INPUT"/}")"; UNIT_SUB[$i]=1; [ -n "$rel" ] || rel="${u#"$INPUT"/}"; fi
+        [ -z "${_relseen[$rel]:-}" ] || rel="${u#"$INPUT"/}"          # two folders reduce to the same name: keep the full path
+        _relseen[$rel]=1
+        UNIT_OUT[$i]="$OUTDIR/$rel"
+        nm="$(printf '%s' "$rel" | tr '/' '_' | tr -c 'A-Za-z0-9._\n-' '_')"
+        [ "$NAME_GIVEN" = 1 ] && nm="${NAME}_$nm"
+        UNIT_NAME[$i]="$nm"
+      done
+      log "found ${#UNITS[@]} folders with $(find_units_note) files below $INPUT - each is analysed on its own; results in $OUTDIR/<folder path>/"
+      write_unit_map
+      # the arguments for every folder: everything the user gave except -i / -o / -n
+      PASS_ARGS=(); _skip=0
+      for _a in "${REST_ARGS[@]+"${REST_ARGS[@]}"}"; do
+        if [ "$_skip" = 1 ]; then _skip=0; continue; fi
+        case "$_a" in -i|--input|--pod5|--bam|--fastq|--fasta|--xml|--xml-dir|-o|--outdir|-n|--name) _skip=1;; *) PASS_ARGS+=("$_a");; esac
+      done
+      [ "$needs_kit" = 0 ] || PASS_ARGS+=(--multiplexed "$MULTIPLEXED")
+      nfail=0
+      for i in "${!UNITS[@]}"; do
+        log "=== folder $((i+1))/${#UNITS[@]}: ${UNITS[$i]}  ->  ${UNIT_OUT[$i]} ==="
+        if ONTANALYZER_UNIT=1 NO_SUBDIRS=1 FOLDER_AS_SAMPLE="$([ "$UKIND" = reads ] && echo "${UNIT_SUB[$i]}" || echo 0)" \
+             bash "$SELF" "${WF:-$CMD}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" -i "${UNITS[$i]}" -o "${UNIT_OUT[$i]}" -n "${UNIT_NAME[$i]}"; then UNIT_STATUS[$i]=ok
+        else UNIT_STATUS[$i]=FAILED; nfail=$((nfail+1)); warn "folder FAILED: ${UNITS[$i]} (the other folders continue; rerun the same command to resume)"; fi
+        write_unit_map
+      done
+      log "ALL FOLDERS DONE: $(( ${#UNITS[@]} - nfail )) ok, $nfail failed. Map of result folders -> input folders: $OUTDIR/unit_map.tsv"
+      if ! is_dry && [ "$NO_REPORT" = 0 ]; then
+        python3 -I "$LIB/report.py" combined --outdir "$OUTDIR" || warn "could not write the combined report"
+        log "  combined statistics / report: $OUTDIR/combined_read_statistics.tsv, $OUTDIR/combined_report.html"
+      fi
+      [ "$nfail" = 0 ] || exit 1
+      exit 0
+    fi
+  fi
+fi
+LOGDIR="$OUTDIR/logs"; mkdir -p "$LOGDIR"
+[ -z "$INPUT" ] || is_dry || printf '%s\n' "$INPUT" > "$OUTDIR/input_path.txt"
+export NO_SUBDIRS FOLDER_AS_SAMPLE
+[ "$POOL" != 1 ] || export CLEAN_POOL=1
+
+# cleanreads writes all reads as FASTA and FASTQ. The best-quality subset needs the quality values -> FASTQ.
+clean_reads_for_blast() {
+  if awk -v x="$BEST_Q_PERCENT" 'BEGIN{exit !(x<100)}'; then printf '%s' "$CLEAN_DIR/fastq"; else printf '%s' "$CLEAN_DIR/fasta"; fi
+}
+
+# --pool for the BLAST step of MEGANise / TrEase: all reads files of the input folder (with --flat: of all folders) become ONE file
+pool_reads() {  # pool_reads <folder>  -> path of the merged file
+  local d="$1" f ext="" first="" pooled out; local -a files=()
+  if [ "$FLAT" = 1 ]; then mapfile -t files < <(list_reads_recursive "$d")
+  else mapfile -t files < <(find "$d" -maxdepth 1 -type f \( -name '*.fasta' -o -name '*.fa' -o -name '*.fna' -o -name '*.fastq' -o -name '*.fq' -o -name '*.fasta.gz' -o -name '*.fa.gz' -o -name '*.fna.gz' -o -name '*.fastq.gz' -o -name '*.fq.gz' \) | LC_ALL=C sort); fi
+  [ "${#files[@]}" -gt 0 ] || die "--pool: no FASTA/FASTQ files in $d"
+  for f in "${files[@]}"; do
+    case "${f%.gz}" in *.fastq|*.fq) k=fastq;; *) k=fasta;; esac
+    [ -z "$ext" ] || [ "$ext" = "$k" ] || die "--pool: the folder mixes FASTA and FASTQ files; keep one kind"
+    ext="$k"
+  done
+  pooled="$OUTDIR/00_pooled"; out="$pooled/$NAME.$ext"
+  if is_dry; then printf '%s' "$out"; return 0; fi
+  mkdir -p "$pooled"
+  if [ ! -s "$out" ] || [ "$FORCE" = 1 ]; then
+    log "--pool: merging ${#files[@]} file(s) into $out"
+    gzip -dcf "${files[@]}" > "$out.part" && mv "$out.part" "$out"
+  fi
+  printf '%s' "$out"
+}
+
+# What does <module> read?  $1=module  $2=previous module in this run ("" = first)
+resolve_input() {
+  local m="$1" prev="$2" v=""
+  if [ -z "$prev" ] && [ -n "$INPUT" ]; then v="$INPUT"
+  else
+    case "$m:$prev" in
+      cleanreads:basecalling)  v="$BASECALL_DIR/duplex";;
+      cleanreads:)             [ -d "$BASECALL_DIR/duplex" ] && v="$BASECALL_DIR/duplex";;
+      blast:cleanreads|TrEase:cleanreads) v="$(clean_reads_for_blast)";;
+      blast:|TrEase:)   v="$(clean_reads_for_blast)"; [ -d "$v" ] || v="";;
+      MEGANise:blast)      v="$BLAST_DIR";;
+      MEGANise:)               [ -d "$BLAST_DIR" ] && v="$BLAST_DIR";;
+      GENOMise:cleanreads)     v="$CLEAN_DIR/$FLYE_CLEAN_INPUT";;
+      GENOMise:)               if [ -d "$CLEAN_DIR/$FLYE_CLEAN_INPUT" ]; then v="$CLEAN_DIR/$FLYE_CLEAN_INPUT"
+                               elif [ -d "$CLEAN_DIR/fastq" ]; then v="$CLEAN_DIR/fastq"
+                               elif [ -d "$CLEAN_DIR/fasta" ]; then v="$CLEAN_DIR/fasta"; fi;;
+    esac
+  fi
+  if [ -z "$v" ]; then
+    case "$m" in
+      basecalling) die "basecalling needs the pod5 folder: -i /path/to/pod5";;
+      cleanreads)  die "cleanreads needs duplex BAM/FASTQ files: -i /path  (nothing found in $BASECALL_DIR/duplex)";;
+      blast)   die "MEGANise needs FASTA/FASTQ files (or BLAST XML files): -i /path  (nothing found in $CLEAN_DIR)";;
+      TrEase)   die "TrEase needs FASTA/FASTQ reads: -i /path  (nothing found in $CLEAN_DIR)";;
+      GENOMise)    die "GENOMise needs FASTA/FASTQ reads: -i /path  (nothing found in $CLEAN_DIR)";;
+      *)           die "$m: no input - give -i";;
+    esac
+  fi
+  # only the first module's input must exist now; later ones are produced during the run
+  if ! is_dry && [ -z "$prev" ]; then check_input "$m" "$v"; fi
+  if [ -z "$prev" ] && [ "$POOL" = 1 ] && [ -d "$v" ]; then
+    case "$m" in blast|TrEase) v="$(pool_reads "$v")";; MEGANise) warn "--pool has no meaning for the MEGAN import of BLAST XML files (they stay separate) - ignored";; esac
+  fi
+  printf '%s' "$v"
+}
+check_input() {
+  [ -e "$2" ] || die "$1: input not found: $2"
+  if [ "$1" = basecalling ] && [ ! -d "$2" ]; then die "basecalling: input must be a pod5 FOLDER: $2"; fi
+  return 0
+}
+
+downstream() {
+  case "$1" in
+    basecalling) echo "cleanreads blast MEGANise GENOMise TrEase";;
+    cleanreads)  echo "blast MEGANise GENOMise TrEase";;
+    blast)   echo "MEGANise";;
+    *) echo "";;
+  esac
+}
+
+run_module() {  # run_module <module> <input>
+  local m="$1" in="$2" marker="$OUTDIR/.done_$1" script="$LIB/$1.sh" c
+  export NAME FASTA_DIR BASECALL_DIR CLEAN_DIR BLAST_DIR MEGAN_OUT GENOMISE_DIR PHY_DIR OUTDIR
+  case "$m" in
+    basecalling) export POD5_DIR="$in";;
+    cleanreads)  export CLEAN_IN="$in";;
+    blast)   export BLAST_IN="$in";;
+    TrEase)   export PHY_IN="$in";;
+    GENOMise)    export GENOMISE_IN="$in"
+                 # reads straight from cleanreads: every barcode / sample file is its own assembly
+                 if [ "$in" = "$CLEAN_DIR/fastq" ] || [ "$in" = "$CLEAN_DIR/fasta" ]; then FLYE_PER_FILE=1; export FLYE_PER_FILE; fi
+                 [ "$POOL" != 1 ] || { FLYE_PER_FILE=0; export FLYE_PER_FILE; };;
+    MEGANise)    export XML_DIR="$in"
+                 if [ -z "$FASTA_DIR" ]; then
+                   if [ "$in" = "$BLAST_DIR" ] || [ "$CMD" = workflow ]; then
+                     # the query FASTA files that blast really blasted (all reads, or the chosen subset)
+                     if [ -d "$BLAST_DIR/fasta" ]; then FASTA_DIR="$BLAST_DIR/fasta"
+                     elif [ -d "$CLEAN_DIR/fasta" ]; then FASTA_DIR="$CLEAN_DIR/fasta"
+                     else FASTA_DIR="$in"; fi
+                   elif [ -d "$in" ]; then FASTA_DIR="$in"
+                   else FASTA_DIR="$(dirname "$in")"; fi
+                   export FASTA_DIR
+                 fi;;
+  esac
+  if is_dry; then echo "--- $m ---" >&2; bash "$script"; return; fi
+  if [ "$CMD" = workflow ] && [ -f "$marker" ] && [ "${FORCE:-0}" != 1 ]; then
+    log "$m already completed - skipping (use --force to redo)"; return 0
+  fi
+  check_input "$m" "$in"
+  rm -f "$marker"
+  for c in $(downstream "$m"); do rm -f "$OUTDIR/.done_$c"; done   # outputs downstream are no longer up to date
+  bash "$script" 2>&1 | tee -a "$LOGDIR/$m.log"
+  touch "$marker"
+}
+
+log "ONTanalyzer $VERSION | ${WF:-$CMD} | run: $NAME | output: $OUTDIR | config: ${CONFIG_USED:-none}"
+export THREADS FORCE GENOMISE_DIR PHY_DIR OUTDIR
+
+if ! is_dry; then
+  run_checks "$CHAIN" >/dev/null || { run_checks "$CHAIN"; echo; echo "Fix the items above, then rerun."; exit 1; }
+fi
+
+# resolve every input first so mistakes are reported before hours of basecalling
+declare -A INPUT_OF=()
+prev=""
+for m in $CHAIN; do
+  INPUT_OF[$m]="$(resolve_input "$m" "$prev")"
+  prev="$m"
+done
+if ! is_dry; then write_run_info "$CHAIN" "${WF:-$CMD}"; fi
+for m in $CHAIN; do
+  run_module "$m" "${INPUT_OF[$m]}"
+done
+
+if [ "$CMD" = workflow ]; then log "WORKFLOW DONE ($WF). Results in $OUTDIR"; else log "$CMD finished. Results in $OUTDIR"; fi
+case " $CHAIN " in *" MEGANise "*) log "  .rma6 files + summary CSV: $MEGAN_OUT";; esac
+case " $CHAIN " in *" TrEase "*) log "  alignment + tree(s) per sample + TrEase_summary.tsv: $PHY_DIR";; esac
+case " $CHAIN " in *" GENOMise "*) log "  assemblies (<sample>/assembly.fasta) + assembly reports + GENOMise_summary.tsv: $GENOMISE_DIR";; esac
+
+# ---- software versions + report ------------------------------------------------------------------
+if ! is_dry && [ "$NO_REPORT" = 0 ]; then
+  write_versions "$CHAIN" > "$LOGDIR/software_versions.tsv" || warn "could not collect the software versions"
+  if python3 -I "$LIB/report.py" unit --outdir "$OUTDIR"; then
+    log "  read statistics + report: $OUTDIR/read_statistics.tsv, $OUTDIR/ONTanalyzer_report.html"
+  else warn "the report could not be written (the results above are fine); retry later with: ONTanalyzer report -o $OUTDIR"; fi
+fi

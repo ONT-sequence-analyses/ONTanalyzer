@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+import sys as _s
+if '--version' in _s.argv[1:]: print('rma2info mock 6.25.10'); _s.exit(0)
+import sys
+a=sys.argv; f=a[a.index("-i")+1]
+lines=open(f).read().split("\n"); n=int(lines[0].split()[1])
+if "-c2c" in a:
+    import os
+    if os.environ.get("MOCK_RMA2INFO_FAIL"): sys.stderr.write("boom\n"); sys.exit(3)
+    print("# summary args: " + " ".join(a[a.index("-i")+2:])); print(f"Homo sapiens\t{n}")
+    sys.exit(0)
+if "-l" in a: print(f"Number of reads: {n}")
+if "-r2c" in a:
+    out=a[a.index("-o")+1]
+    def tid(x):   # taxon from the read name: bact -> E. coli, arch -> Methanobrevibacter, human -> Homo sapiens, anc -> 'cellular organisms', unk -> unassigned
+        for k, v in (("bact", 562), ("arch", 2173), ("human", 9606), ("anc", 131567), ("unk", -1)): 
+            if k in x: return v
+        return 3702
+    open(out,"w").write("".join(f"{x}\t{tid(x)}\n" for x in lines[1:] if x))

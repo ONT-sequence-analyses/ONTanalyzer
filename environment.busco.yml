@@ -1,0 +1,9 @@
+# BUSCO has an environment of its own (install.sh creates it as tools/env_busco and writes BUSCO_ENV_BIN to the config).
+# By hand:  conda env create -f environment.busco.yml   then set BUSCO_ENV_BIN=<env>/bin in config/ONTanalyzer.conf
+name: ONTanalyzer_busco
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - busco

@@ -1,0 +1,28 @@
+# The conda packages ONTanalyzer 1.0.1 uses (BUSCO is in its own file, environment.busco.yml: its dependencies conflict with the rest).
+# install.sh does NOT use this file as it is: it writes a reduced tools/environment.generated.yml with only the tools you did not
+# give a path for (--mafft-path, ...). Use this file by hand with:  conda env create -f environment.yml
+# Not in here (downloaded by install.sh from their official sources): Dorado, MEGAN, Porechop.
+name: ONTanalyzer
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults          # ignore the 'defaults' channel from ~/.condarc: mixing it in makes solving very slow / conflicting
+dependencies:
+  - python >=3.8
+  - samtools >=1.17
+  - nanofilt
+  - blast >=2.14        # blastn, blastdbcmd, update_blastdb.pl
+  - flye >=2.9          # long-read assembler (module GENOMise)
+  - minimap2            # contaminant read removal (GENOMise --contam-fasta), organelle read baiting / comparison with references (GENOMise)
+  - seqkit              # removal of the contaminant reads by ID (GENOMise --contam-fasta)
+  - quast               # assembly statistics (GENOMise)
+  - gfastats            # assembly statistics (GENOMise)
+  - inspector           # reference-free long-read assembly evaluation (GENOMise; --skip-inspector)
+  - mafft               # alignment (module TrEase)
+  - fastme              # distance tree (module TrEase, default)
+  - raxml-ng            # maximum-likelihood tree (TrEase --tree raxml-ng)
+  - mrbayes             # Bayesian tree (TrEase --tree mrbayes)
+  - cd-hit              # cd-hit-est: redundancy removal (module TrEase)
+  - matplotlib          # plots of the report and the trees
+  - curl
+  - unzip
