@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of the two ways to remove contaminant reads in GENOMise (ONTanalyzer 1.0.1), with the stand-in programs of tests/mock_bin:
+# Tests of the two ways to remove contaminant reads in GENOMise (ONTanalyzer 1.0.2), with the stand-in programs of tests/mock_bin:
 #   --contam-fasta   minimap2 against a contaminant FASTA + seqkit grep -v
 #   --contam-taxa    blastn of all reads + MEGAN (blast2rma, rma2info -r2c) + removal of the reads assigned to the taxa or below
 # Real programs are not run; the stand-ins decide from the READ NAMES what the 'alignment' / 'MEGAN assignment' is.

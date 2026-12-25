@@ -26,255 +26,206 @@ _sections() {
   printf '%s' "$out"
 }
 
-# ---- what a module does (one paragraph each) ----------------------------------------------------------------------
+# ---- what a module does (one line each) ----------------------------------------------------------------------------
 _about() {
   case "$1" in
-    basecalling) cat <<'EOF'
-  pod5 folder -> duplex BAM per barcode (or for the whole run) + duplex count table
-    multiplexing kit : dorado basecaller --kit-name -> dorado demux -> pod5 subset per barcode -> dorado duplex
-    other kits       : dorado duplex on the whole run
-EOF
-    ;;
-    cleanreads) cat <<'EOF'
-  duplex BAM/FASTQ -> clean FASTQ + FASTA + a report of the reads left after every step
-    remove simplex reads that contributed to duplex reads -> dorado demux again (multiplexed) or dorado trim --no-trim-primers
-    (not multiplexed) -> porechop -> NanoFilt (average Q, length, GC) -> rename the reads
-EOF
-    ;;
-    MEGANise) cat <<'EOF'
-  FASTA/FASTQ -> blastn against a local database (e.g. NT) -> BLAST XML -> .rma6 files for MEGAN (number of reads per taxon,
-  long-read LCA) with a read-count check. BLAST XML files you already have as input: the BLAST search is skipped and only the
-  MEGAN import runs. --blast-only stops after the BLAST XML.
-EOF
-    ;;
-    TrEase) cat <<'EOF'
-  FASTA/FASTQ -> best BLAST hit of every read -> hit regions extracted (oriented, +5 % flanks) -> all queries + hits ->
-  redundancy removed -> MAFFT alignment -> tree(s): FastME (default), RAxML-NG, MrBayes. With more than one method the support
-  values of all trees are written onto the first tree.
-EOF
-    ;;
-    GENOMise) cat <<'EOF'
-  FASTA/FASTQ -> removal of contaminant reads (optional) -> organelle assembly (optional) -> genome assembly with Flye
-  (+ polishing) -> assembly quality reports (QUAST, gfastats, Inspector, BUSCO)
-EOF
-    ;;
+    basecalling) echo "pod5 folder -> duplex BAM per barcode (or for the whole run) + duplex count table";;
+    cleanreads)  echo "duplex BAM/FASTQ -> clean FASTQ + FASTA (simplex parents removed, trimmed, porechop, NanoFilt)";;
+    MEGANise)    echo "FASTA/FASTQ -> blastn against a local database -> BLAST XML -> .rma6 files for MEGAN (reads per taxon)";;
+    TrEase)      echo "FASTA/FASTQ -> best BLAST hit of every read -> alignment -> trees (FastME, RAxML-NG, MrBayes)";;
+    GENOMise)    echo "FASTA/FASTQ -> contaminant removal (optional) -> organelles (optional) -> Flye assembly -> QUAST, gfastats, Inspector, BUSCO";;
   esac
 }
-
-# ---- -i / -o -------------------------------------------------------------------------------------------------------
-_opt_input() {   # $1 = first module of the chain
-  local al
-  case "$1" in basecalling) al="--pod5";; cleanreads) al="--bam --fastq";; MEGANise) al="--fasta --fastq --xml --xml-dir";; *) al="--fasta --fastq";; esac
-  printf '  -i, --input PATH      input of the first module (%s)   (also: %s)\n' "$1" "$al"
+_usage_args() {  # $1 = first module of the chain, $2 = chain
+  local extra=""
+  case "$1" in basecalling|cleanreads) case " $2 " in *" MEGANise "*|*" blast "*|*" TrEase "*) extra=" --blast-db DB";; esac;; esac
   case "$1" in
-    basecalling) cat <<'EOF'
-                          a pod5 folder, or a parent folder: every folder (any depth) that holds .pod5 files is analysed on its own
-EOF
-    ;;
-    cleanreads) cat <<'EOF'
-                          one BAM/FASTQ file (= 1 sample); or a folder with BAM/FASTQ files (1 sample per file; a nested folder
-                          with files = 1 sample). unclassified*, *_fail and *_skip are left out
-EOF
-    ;;
-    MEGANise) cat <<'EOF'
-                          one FASTA/FASTQ file, or a folder of them (FASTQ is converted to FASTA);
-                          or BLAST XML file(s) = import only (then --fasta-dir: the FASTA the XML was made from)
-EOF
-    ;;
-    TrEase) cat <<'EOF'
-                          one FASTA/FASTQ file, or a folder of them (one tree per file)
-EOF
-    ;;
-    GENOMise) cat <<'EOF'
-                          one FASTA/FASTQ file; or a folder of them (assembled together, or one by one with --flye-per-file)
-EOF
-    ;;
+    basecalling) echo "-i POD5_DIR -o OUTDIR --kit KIT${extra} [options]";;
+    cleanreads)  echo "-i INPUT -o OUTDIR --kit KIT${extra} [options]";;
+    MEGANise|TrEase) echo "-i READS -o OUTDIR --blast-db DB [options]";;
+    *) echo "-i READS -o OUTDIR [options]";;
   esac
-  [ "$1" = basecalling ] || echo "                        Without -i a module takes the output of the previous module from -o OUTDIR (see: ONTanalyzer --help)."
+}
+# description of a chain: "basecalling -> cleanreads -> MEGANise: pod5 folder -> .rma6 files"
+_chain_about() {  # $1 = sections
+  local first last start end
+  first="$(_first_of "$1")"; last="${1##* }"
+  case "$first" in basecalling) start="pod5 folder";; cleanreads) start="duplex BAM/FASTQ";; *) start="reads";; esac
+  case "$last" in
+    MEGANise) end=".rma6 files (reads per taxon)";; TrEase) end="alignment + trees (one set per barcode)";;
+    GENOMise) end="one assembly per barcode";; *) end="clean reads (stops before the next module)";;
+  esac
+  [ "$1" = "basecalling cleanreads" ] && end="duplex BAMs -> clean reads (stops after the clean reads)"
+  echo "$(echo "$1" | sed 's/ / -> /g'): $start -> $end"
+}
+
+# ---- general options -----------------------------------------------------------------------------------------------
+_opt_input() {   # $1 = first module of the chain
+  case "$1" in
+    basecalling) echo "  -i, --input DIR       pod5 folder; every folder below it that holds .pod5 files is analysed on its own";;
+    cleanreads)
+      echo "  -i, --input PATH      a BAM/FASTQ file, or a folder of them (nested folders: each folder on its own)"
+      echo "                        without -i: the output of the previous module in -o";;
+    MEGANise)
+      echo "  -i, --input PATH      a FASTA/FASTQ file, or a folder of them; or BLAST XML file(s) = import only (then --fasta-dir)"
+      echo "                        without -i: the output of the previous module in -o";;
+    TrEase)
+      echo "  -i, --input PATH      a FASTA/FASTQ file, or a folder of them (one tree per file)"
+      echo "                        without -i: the output of the previous module in -o";;
+    GENOMise)
+      echo "  -i, --input PATH      a FASTA/FASTQ file, or a folder of them (assembled together; see --flye-per-file)"
+      echo "                        without -i: the output of the previous module in -o";;
+  esac
 }
 _opt_output() {  # $1 = chain
   local m dirs=""
   for m in $1; do
-    case "$m" in
-      basecalling) dirs+=" 01_basecalling";; cleanreads) dirs+=" 02_cleanreads";; blast) dirs+=" 03_MEGANise/blast_xml";;
-      MEGANise) dirs+=" 03_MEGANise";; GENOMise) dirs+=" 03_GENOMise";; TrEase) dirs+=" 03_TrEase";;
-    esac
+    case "$m" in basecalling) dirs+=" 01_basecalling,";; cleanreads) dirs+=" 02_cleanreads,";; MEGANise) dirs+=" 03_MEGANise,";;
+                 GENOMise) dirs+=" 03_GENOMise,";; TrEase) dirs+=" 03_TrEase,";; esac
   done
   if [ "$1" = GENOMise ]; then
-    echo "  -o, --outdir DIR      output folder: the assemblies are written directly into it (<outdir>/<sample>/); in a chain they go to"
-    echo "                        <outdir>/03_GENOMise. Without -o: ./GENOMise_out (./metaGENOMise_out with --meta)"
+    echo "  -o, --outdir DIR      output folder (default ./GENOMise_out; in a workflow: OUTDIR/03_GENOMise)"
   else
-    echo "  -o, --outdir DIR      output folder; creates in it:${dirs} logs"
+    echo "  -o, --outdir DIR      output folder (creates${dirs} logs)"
   fi
 }
 _opt_common() {  # $1 = chain
   _opt_input "$(_first_of "$1")"
   _opt_output "$1"
-  cat <<'EOF'
-  -n, --name NAME       run name used in file names (default: name of the output folder; nested folders: NAME_<folder path>)
-  -c, --config FILE     config file (default: ./ONTanalyzer.conf, ~/.config/ONTanalyzer/ONTanalyzer.conf, <bundle>/config/ONTanalyzer.conf)
+  cat <<'EOF2'
+  -n, --name NAME       run name (default: name of the output folder)
+  -c, --config FILE     config file
   -t, --threads N       threads (default: all cores)
-EOF
+EOF2
 }
 _opt_general() {
-  cat <<'EOF'
-  --set KEY=VALUE       override any config setting for this run (one KEY=VALUE per --set), e.g. --set MEGAN_READS=short
-  --no-report           do not write the HTML report at the end
-  --force               redo work even if outputs already exist
-  --dry-run             show what would be run, change nothing
-  -h, --help            this page            (--option=value is accepted everywhere)
-EOF
+  cat <<'EOF2'
+  --set KEY=VALUE       override a config setting for this run
+  --no-report | --force | --dry-run
+  -h, --help
+EOF2
 }
-
-# ---- nested folders ------------------------------------------------------------------------------------------------
 _opt_nested() {  # $1 = chain
   local first; first="$(_first_of "$1")"
-  if [ "$first" = basecalling ]; then
-    cat <<'EOF'
-  --include-fail-skip   also analyse folders called *_fail / *_skip (left out by default, like hidden folders)
-  (--flat and --pool are not available when the run starts with basecalling: every folder that holds .pod5 files is analysed
-   on its own. They work from cleanreads on, e.g. ONTanalyzer cleanreads --help)
-EOF
-  else
-    cat <<'EOF'
-  --flat                no splitting of a nested input folder: ONE run, results together in OUTDIR (a folder with sub-folders =
-                        one sample per sub-folder; GENOMise: one assembly per sub-folder)
-EOF
-    if _in_chain "$1" cleanreads || _in_chain "$1" GENOMise; then
-      echo "  --pool                merge the reads of the files into ONE sample (with --flat: the reads of all folders)"
-    fi
-    echo "  --include-fail-skip   also analyse folders called *_fail / *_skip (left out by default, like hidden folders)"
-  fi
-}
-_nested_text() {  # $1 = first module
-  if [ "$1" = basecalling ]; then
-    cat <<'EOF'
-  Give a folder with sub-folders and EVERY folder (any depth) that directly holds .pod5 files is analysed on its own. Its results
-  go to OUTDIR/<path below -i>/; every result folder holds input_path.txt and OUTDIR/unit_map.tsv lists input folder -> result
-  folder -> status. A failing folder does not stop the others (exit status 1); rerun to resume. OUTDIR also gets
-  combined_read_statistics.tsv and combined_report.html over all folders.
-EOF
-  else
-    cat <<'EOF'
-  Give a folder with sub-folders and EVERY folder (any depth) that directly holds the input files is analysed on its own. Its
-  results go to OUTDIR/<path below -i>/; every result folder holds input_path.txt and OUTDIR/unit_map.tsv lists input folder ->
-  result folder -> status. A failing folder does not stop the others (exit status 1); rerun to resume. OUTDIR also gets
-  combined_read_statistics.tsv and combined_report.html over all folders. --flat gives the old behaviour (one run).
-EOF
-  fi
+  echo "  --include-fail-skip   also analyse *_fail / *_skip folders"
+  case "$first" in
+    basecalling)
+      if [ "$(echo "$1" | wc -w)" -gt 1 ]; then
+        echo "  (--flat and --pool are not available when the run starts with basecalling; they work from cleanreads on)"
+      fi;;
+    cleanreads)
+      echo "  --flat                one run for a nested input: one sample per sub-folder, results together"
+      echo "  --pool                merge the reads of the files into ONE sample (with --flat: of all folders)";;
+    GENOMise) echo "  --flat | --pool       nested input: one run / merge all reads into one sample";;
+    *)        echo "  --flat                one run for a nested input: one sample per sub-folder, results together";;
+  esac
 }
 
-# ---- options of the modules ---------------------------------------------------------------------------------------
+# ---- options of the modules ----------------------------------------------------------------------------------------
 _opt_kit() {
-  cat <<'EOF'
-  --kit NAME            sequencing kit, e.g. SQK-NBD114-24 (or KIT_NAME in the config). Required: it decides whether the run is
-                        multiplexed (barcoded)
-  --multiplexed yes|no  override the kit lookup. A kit that is not in the built-in list makes ONTanalyzer ask.
-EOF
+  cat <<'EOF2'
+  --kit NAME            sequencing kit, e.g. SQK-NBD114-24 (required)
+  --multiplexed yes|no  override the kit lookup (unknown kits: ONTanalyzer asks)
+EOF2
 }
 _opt_basecalling() {
-  cat <<'EOF'
-  --model NAME          dorado model: sup (default), hac, fast, or a path to a model
-  --keep-intermediate   keep the simplex calls, demux BAMs and pod5 subsets
-  --include-unclassified  also run duplex on the unclassified reads
-  More (config file or --set KEY=VALUE): DORADO_EXTRA, DORADO_DUPLEX_EXTRA, DORADO_DEMUX_EXTRA = extra dorado options
-EOF
+  cat <<'EOF2'
+  --model NAME          sup (default) | hac | fast | path to a model
+  --keep-intermediate   keep simplex calls, demux BAMs and pod5 subsets
+  --include-unclassified  also run duplex on unclassified reads
+  More: --set DORADO_EXTRA= / DORADO_DUPLEX_EXTRA= / DORADO_DEMUX_EXTRA=   (extra dorado options)
+EOF2
 }
 _opt_cleanreads() {
-  cat <<'EOF'
-  --min-q N             minimum average read Q (default 20)       Q of a read = error-probability based, never an arithmetic mean
+  cat <<'EOF2'
+  --min-q N             minimum average read Q (default 20)
   --min-len N           minimum read length (default 1000)
-  More (config file or --set KEY=VALUE): USE_PORECHOP=0 (skip porechop), MIN_GC, MAX_GC (default 0.01 / 0.99)
-EOF
+  More: --set USE_PORECHOP=0 | MIN_GC= | MAX_GC=   (default 0.01 / 0.99)
+EOF2
 }
-_opt_blastdb() {  # $1 = chain
-  echo "  --blast-db PATH       BLAST database, e.g. /db/nt                      (required)"
-  echo "  --blast-threads N     blastn threads (default 4)"
+_opt_blastdb() {
+  cat <<'EOF2'
+  --blast-db PATH       BLAST database, e.g. /db/nt (required)
+  --blast-threads N     blastn threads (default 4)
+EOF2
 }
 _opt_subset() {  # $1 = chain
-  cat <<'EOF'
-  Which reads are blasted. Use at most ONE of:
-    --bestQ-percent N     the best N % by mean read quality   (FASTQ input only)
-    --longest-percent N   the longest N % of the reads        (FASTA or FASTQ)
-    --random-percent N    a random N % of the reads           (FASTA or FASTQ)       --seed N  (default 1)
-EOF
-  if _in_chain "$1" MEGANise; then echo "    Default without any of them: a random 10 % of the reads."
-  else echo "    Default without any of them: all reads."; fi
+  local def="all reads"; _in_chain "$1" MEGANise && def="a random 10 % of the reads"
+  cat <<EOF2
+  Which reads are blasted (at most ONE of these; default: $def)
+    --bestQ-percent N     the best N % by read quality (FASTQ only)
+    --longest-percent N   the longest N % of the reads
+    --random-percent N    a random N % of the reads            --seed N (default 1)
+EOF2
 }
 _opt_meganise() {
-  cat <<'EOF'
+  cat <<'EOF2'
   --blast-only          stop after the BLAST XML files (no MEGAN import)
-  --assign readCount|alignedBases   what MEGAN counts per taxon (default readCount = number of reads)
-  --fasta-dir DIR       folder with the query FASTA files (default: the FASTA made by cleanreads / the BLAST step);
-                        needed when the input is BLAST XML
-  MEGAN itself: MEGAN_DIR in the config file (the folder with tools/blast2rma); more via --set, e.g. MEGAN_READS=short
-EOF
+  --assign readCount|alignedBases   what MEGAN counts per taxon (default readCount)
+  --fasta-dir DIR       the query FASTA files (needed when the input is BLAST XML)
+  More: MEGAN_DIR in the config file; --set MEGAN_READS=short
+EOF2
 }
 _opt_trease() {
-  cat <<'EOF'
-  --tree LIST           (alias --tree-methods) fastme (default), raxml-ng, mrbayes - comma list, e.g. fastme,raxml-ng,mrbayes. The FIRST gives the topology
-                        of the merged-support tree; the trees stay as the programs wrote them
-  --no-merge-support    do not write the merged-support tree (default: written when more than one method is used)
+  cat <<'EOF2'
+  --tree LIST           fastme (default), raxml-ng, mrbayes; comma list, the FIRST gives the topology
+  --no-merge-support    no merged-support tree (default: written when more than one method is used)
   --bootstrap N         FastME / RAxML-NG bootstrap replicates (default 1000; 0 = none)
   --fastme-model T|4|K|J|p|L   FastME distance model (default T = TN93)
   --raxml-model M       RAxML-NG model (default GTR+I+G)
-  --mrbayes-ngen N      MrBayes generations (default 5000000)          --mrbayes-burnin F   (default 0.30; 30 = percent also works)
-  --max-gap-percent N   after cropping the MSA to the first query, remove sequences with more than N % gaps (default 80)
-  --flank-percent N     subject sequence kept on each side of the hit, % of query length (default 5)
-EOF
+  --mrbayes-ngen N      MrBayes generations (default 5000000)
+  --mrbayes-burnin F    MrBayes burn-in fraction (default 0.30)
+  --max-gap-percent N   drop sequences with more than N % gaps after cropping (default 80)
+  --flank-percent N     hit sequence kept on each side, % of the query length (default 5)
+EOF2
 }
 _opt_genomise_flye() {
-  cat <<'EOF'
-  Assembly (Flye):
-    --flye-reads nano-hq (default) | nano-raw | nano-corr          --flye-iterations N   polishing iterations (default 3)
-    --meta                metagenome mode of Flye (default off)    --flye-threads N      (default: -t if given, else 12)
-    --flye-per-file       every file of a folder is assembled on its own instead of all together
-    Extra Flye options: --set FLYE_EXTRA="--genome-size 100m --asm-coverage 40"       (-t / --flye-threads also drive minimap2,
-    QUAST, Inspector and BUSCO)
-EOF
+  cat <<'EOF2'
+ASSEMBLY (Flye)
+  --flye-reads TYPE     nano-hq (default) | nano-raw | nano-corr
+  --flye-iterations N   polishing iterations (default 3)
+  --flye-threads N      Flye threads (default: -t, else 12)
+  --flye-per-file       assemble every file of a folder on its own
+  --meta                metagenome mode
+  More: --set FLYE_EXTRA="--genome-size 100m --asm-coverage 40"
+EOF2
 }
 _opt_genomise_contam() {
-  cat <<'EOF'
-  Removal of contaminant reads before the assembly (two ways, they can be combined; order: FASTA, taxa, organelles):
-    --contam-fasta FILE   FASTA with the contaminant genomes: minimap2 -x map-ont, a read is removed if the hits (MAPQ and identity
-                          as below) cover >= 50 % of it. Needs minimap2 and seqkit. The IDs of the removed reads and a table per
-                          contaminant sequence are written to <sample>/contamination/
-      --contam-min-mapq N       minimum mapping quality of a hit (default 20)
-      --contam-min-identity F   minimum identity = matches / alignment length (default 0.85; 0 = no identity filter, then minimap2
-                                runs without -c, which is faster)
-      --contam-min-fraction F   fraction of the read that the hits must cover (default 0.5)
-      --keep-contam-reads       also save the removed reads (<sample>/contamination/contaminant_reads.<fastq|fasta>.gz)
-    --contam-taxa LIST    contaminant taxa, names or TaxIDs separated by commas, e.g. "Bacteria,Homo sapiens,9606": blastn of EVERY
-                          read against --blast-db (slow!), MEGAN assignment (long-read LCA); reads assigned to one of the taxa or to
-                          anything below them are removed (reads MEGAN assigns higher up, e.g. 'cellular organisms', stay).
-                          Needs --blast-db, MEGAN_DIR (config) and the NCBI taxonomy: online (Entrez) or --taxdump DIR
-      --taxdump DIR             NCBI taxonomy dump (unpacked taxdump.tar.gz: nodes.dmp, names.dmp): no internet needed
-      --blast-db PATH, --blast-threads N   the BLAST database and blastn threads used by --contam-taxa
-EOF
+  cat <<'EOF2'
+REMOVE CONTAMINANT READS BEFORE THE ASSEMBLY (use one or both; order: FASTA, taxa, organelles)
+  --contam-fasta FILE       remove reads that map (minimap2) to this FASTA of contaminant genomes
+    --contam-min-mapq N       minimum mapping quality (default 20)
+    --contam-min-identity F   minimum identity (default 0.85; 0 = no filter)
+    --contam-min-fraction F   fraction of the read the hits must cover (default 0.5)
+    --keep-contam-reads       also save the removed reads
+  --contam-taxa LIST        remove reads that BLAST + MEGAN assign to these taxa, e.g. "Bacteria,9606"
+    --blast-db PATH           BLAST database (e.g. nt)
+    --blast-threads N         blastn threads
+    --taxdump DIR             NCBI taxonomy dump (offline)
+EOF2
 }
 _opt_genomise_organelles() {
-  cat <<'EOF'
-  Organelles first (mitochondrion / plastid):
-    --assemble-organelles    assemble the organelles first (sub-folder organelles/), remove their reads, assemble the rest.
-                             Needs references: --organelle-taxon and/or --ref-mito / --ref-chlo
-    --organelle-taxon X      NCBI taxon (name or TaxID): download the RefSeq organelle genomes of that taxon as references
-    --ref-mito FILE / --ref-chlo FILE   your own mitochondrial / chloroplast reference (can be combined with --organelle-taxon);
-                             the assembled organelle is compared with it afterwards
-    --organelle-max-refs N   most references downloaded per organelle type (default 20)
-    --organelle-cache DIR    where the downloaded references are kept (default: <output>/organelle_references)
-EOF
+  cat <<'EOF2'
+ORGANELLES FIRST
+  --assemble-organelles    assemble mitochondria / plastids first, remove their reads, assemble the rest
+  --organelle-taxon X      download RefSeq organelle references of taxon X (name or TaxID)
+  --ref-mito FILE          own mitochondrial reference
+  --ref-chlo FILE          own chloroplast reference
+  --organelle-max-refs N   most references per type (default 20)
+  --organelle-cache DIR    where references are kept
+EOF2
 }
 _opt_genomise_qc() {
-  cat <<'EOF'
-  Assembly quality (QUAST, gfastats, Inspector, BUSCO):
-    --busco-lineage NAME     BUSCO dataset, the full name, e.g. fungi_odb10 or stramenopiles_odb10; without it BUSCO runs --auto-lineage
-    --busco-download-path DIR   where BUSCO keeps its datasets          --reference FILE    reference for QUAST
-    --skip-quast  --skip-gfastats  --skip-inspector  --skip-busco
-EOF
+  cat <<'EOF2'
+ASSEMBLY QUALITY
+  --busco-lineage NAME     e.g. fungi_odb10 (default: BUSCO --auto-lineage)
+  --busco-download-path DIR   where BUSCO keeps its datasets
+  --reference FILE         reference for QUAST
+  --skip-quast | --skip-gfastats | --skip-inspector | --skip-busco
+EOF2
 }
 
-# ---- one page: HELP_PAGE TITLE ALIASES CHAIN ------------------------------------------------------------------------
-# $1 title, $2 alias text, $3 chain (modules, in order), $4 the name to type
+# ---- one page: title, alias line, chain (modules in order), the name to type -----------------------------------------
 _page() {
   local title="$1" aka="$2" chain="$3" first secs s n=0
   first="$(_first_of "$chain")"; secs="$(_sections "$chain")"; for s in $secs; do n=$((n + 1)); done
@@ -282,159 +233,112 @@ _page() {
   [ -z "$aka" ] || echo "$aka"
   echo
   echo "USAGE"
-  echo "  ONTanalyzer ${4:-$title} -i INPUT -o OUTDIR [options]"
-  echo "  ONTanalyzer ${4:-$title} --help"
+  echo "  ONTanalyzer ${4:-$title} $(_usage_args "$first" "$secs")"
   echo
-  echo "WHAT IT DOES"
-  if [ "$n" -gt 1 ]; then
-    echo "  the modules run one after the other, the output of one is the input of the next:  $(echo "$secs" | sed 's/ / -> /g')"
-  fi
-  for s in $secs; do
-    [ "$n" -gt 1 ] && echo "  [$s]"
-    _about "$s"
-  done
+  if [ "$n" -gt 1 ]; then _chain_about "$secs"; else _about "$secs"; fi
   echo
-  echo "GENERAL OPTIONS (every module and workflow understands them)"
+  echo "GENERAL OPTIONS"
   _opt_common "$chain"
-  _opt_general
-  echo
-  echo "NESTED INPUT FOLDERS"
-  _nested_text "$first"
+  _opt_general | sed '$d'
   _opt_nested "$chain"
+  echo "  -h, --help"
   echo
-  local k=0
   for s in $secs; do
-    k=$((k + 1))
     case "$s" in
-      basecalling) echo "BASECALLING OPTIONS"; _opt_kit; _opt_basecalling;;
+      basecalling) echo "BASECALLING OPTIONS"; _opt_kit; _opt_basecalling; echo;;
       cleanreads)
-        if [ "$n" -gt 1 ] && _in_chain "$secs" basecalling; then echo "CLEANREADS OPTIONS (the kit options above apply here as well)"
-        else echo "CLEANREADS OPTIONS"; _opt_kit; fi
-        _opt_cleanreads;;
-      MEGANise) echo "MEGANISE OPTIONS"; _opt_blastdb "$chain"; _opt_subset "$chain"; _opt_meganise;;
-      TrEase) echo "TREASE OPTIONS"; _opt_blastdb "$chain"; _opt_subset "$chain"; _opt_trease;;
-      GENOMise) echo "GENOMISE OPTIONS"; _opt_genomise_flye; _opt_genomise_contam; _opt_genomise_organelles; _opt_genomise_qc;;
+        echo "CLEANREADS OPTIONS"
+        if ! _in_chain "$secs" basecalling; then _opt_kit; fi
+        _opt_cleanreads; echo;;
+      MEGANise) echo "MEGANISE OPTIONS"; _opt_blastdb; _opt_subset "$chain"; _opt_meganise; echo;;
+      TrEase)   echo "TREASE OPTIONS"; _opt_blastdb; _opt_subset "$chain"; _opt_trease; echo;;
+      GENOMise)
+        _opt_genomise_flye; echo; _opt_genomise_contam; echo; _opt_genomise_organelles; echo; _opt_genomise_qc; echo;;
     esac
-    echo
   done
 }
 
 _examples() {  # $1 = topic
-  echo "EXAMPLES"
+  echo "EXAMPLE"
   case "$1" in
-    basecalling) cat <<'EOF'
-  ONTanalyzer basecalling -i /data/run1/pod5 -o /data/results/run1 --kit SQK-NBD114-24
-  ONTanalyzer basecalling -i /data/run1/pod5 -o /data/results/run1 --kit SQK-LSK114 --model hac
-EOF
+    basecalling) echo "  ONTanalyzer basecalling -i pod5 -o results --kit SQK-NBD114-24 --model hac";;
+    cleanreads)  echo "  ONTanalyzer cleanreads -i duplex_bams -o results --kit SQK-NBD114-24 --min-q 18";;
+    MEGANise) cat <<'EOF2'
+  ONTanalyzer MEGANise -i fasta -o results --blast-db /db/nt --blast-threads 8
+  ONTanalyzer MEGANise -i xmls --fasta-dir fasta -o results --blast-db /db/nt      (BLAST XML already there: import only)
+EOF2
     ;;
-    cleanreads) cat <<'EOF'
-  ONTanalyzer cleanreads -i /data/run1/duplex_bams -o /data/results/run1 --kit SQK-NBD114-24
-  ONTanalyzer cleanreads -i /data/run1/duplex_bams -o /data/results/run1 --kit SQK-NBD114-24 --min-q 18 --min-len 500
-EOF
-    ;;
-    MEGANise) cat <<'EOF'
-  ONTanalyzer MEGANise -i /data/fasta -o /data/results/run1 --blast-db /db/nt --blast-threads 8
-  ONTanalyzer MEGANise -i /data/xmls --fasta-dir /data/fasta -o /data/results/run1      (BLAST XML already there: import only)
-EOF
-    ;;
-    TrEase) cat <<'EOF'
-  ONTanalyzer TrEase -i /data/fasta -o /data/results/run1 --blast-db /db/nt --random-percent 10 --tree fastme,raxml-ng,mrbayes
-EOF
-    ;;
-    GENOMise) cat <<'EOF'
+    TrEase) echo "  ONTanalyzer TrEase -i fasta -o results --blast-db /db/nt --random-percent 10 --tree fastme,raxml-ng,mrbayes";;
+    GENOMise) cat <<'EOF2'
   ONTanalyzer GENOMise -i clean.fastq.gz -o asm --busco-lineage fungi_odb10
-  ONTanalyzer GENOMise -i clean.fastq.gz -o asm --contam-fasta bacteria_and_human.fasta --assemble-organelles --organelle-taxon Viridiplantae
-  ONTanalyzer GENOMise -i clean.fastq.gz -o asm --contam-taxa "Bacteria,Homo sapiens" --blast-db /db/nt --taxdump /db/taxdump
-  ONTanalyzer GENOMise -i clean.fastq.gz -o asm --flye-threads 64 --set FLYE_EXTRA="--genome-size 100m --asm-coverage 40"
-EOF
+  ONTanalyzer GENOMise -i clean.fastq.gz -o asm --contam-fasta contaminants.fasta
+  ONTanalyzer GENOMise -i clean.fastq.gz -o asm --contam-taxa "Bacteria" --blast-db /db/nt --taxdump /db/taxdump
+EOF2
     ;;
-    "$W_FULL") cat <<'EOF'
-  ONTanalyzer basecalling-cleanreads-MEGANise -i /data/run1/pod5 -o /data/results/run1 --kit SQK-NBD114-24 --blast-db /db/nt
-  ONTanalyzer basecalling-cleanreads-MEGANise -i /data/project -o /data/results --kit SQK-NBD114-24 --blast-db /db/nt   (many pod5 folders)
-EOF
-    ;;
-    "$W_CLEAN") cat <<'EOF'
-  ONTanalyzer cleanreads-MEGANise -i /data/run1/duplex_bams -o /data/results/run1 --kit SQK-NBD114-24 --blast-db /db/nt
-EOF
-    ;;
-    "$W_ASM") cat <<'EOF'
-  ONTanalyzer basecalling-cleanreads-GENOMise -i /data/run1/pod5 -o /data/results/run1 --kit SQK-NBD114-24 --busco-lineage fungi_odb10
-EOF
-    ;;
-    "$W_PHY") cat <<'EOF'
-  ONTanalyzer basecalling-cleanreads-TrEase -i /data/run1/pod5 -o /data/results/run1 --kit SQK-NBD114-24 --blast-db /db/nt --tree fastme,raxml-ng
-EOF
-    ;;
-    "$W_BC") cat <<'EOF'
-  ONTanalyzer basecalling-cleanreads -i /data/run1/pod5 -o /data/results/run1 --kit SQK-NBD114-24
-EOF
-    ;;
+    "$W_FULL")  echo "  ONTanalyzer basecalling-cleanreads-MEGANise -i pod5 -o results --kit SQK-NBD114-24 --blast-db /db/nt";;
+    "$W_CLEAN") echo "  ONTanalyzer cleanreads-MEGANise -i duplex_bams -o results --kit SQK-NBD114-24 --blast-db /db/nt";;
+    "$W_ASM")   echo "  ONTanalyzer basecalling-cleanreads-GENOMise -i pod5 -o results --kit SQK-NBD114-24 --busco-lineage fungi_odb10";;
+    "$W_PHY")   echo "  ONTanalyzer basecalling-cleanreads-TrEase -i pod5 -o results --kit SQK-NBD114-24 --blast-db /db/nt --tree fastme,raxml-ng";;
+    "$W_BC")    echo "  ONTanalyzer basecalling-cleanreads -i pod5 -o results --kit SQK-NBD114-24";;
+  esac
+  echo
+  case "$1" in
+    MEGANise)  echo "Manual: docs/ONTanalyzer_Manual.md   (tutorials 6 and 7)";;
+    TrEase)    echo "Manual: docs/ONTanalyzer_Manual.md   (tutorials 8 and 9)";;
+    GENOMise)  echo "Manual: docs/ONTanalyzer_Manual.md   (contaminant removal: tutorials 13 and 14)";;
+    *)         echo "Manual: docs/ONTanalyzer_Manual.md";;
   esac
 }
 
-# ---- the pages -----------------------------------------------------------------------------------------------------
+# ---- the main page -------------------------------------------------------------------------------------------------
 help_main() {
   local WF_TABLE
-  WF_TABLE="$(printf '    %-34s %-42s %s\n' \
-    "$W_FULL" "pod5 folder -> ... -> .rma6" "= MEGANiseONT  ('all' is also an alias)" \
-    "$W_CLEAN" "duplex BAM/FASTQ -> ... -> .rma6" "" \
-    "$W_ASM" "pod5 folder -> ... -> assemblies" "= GENOMiseONT" \
-    "$W_PHY" "pod5 folder -> ... -> alignment + trees" "= ONTrEase" \
-    "$W_BC" "pod5 folder -> duplex BAMs -> clean reads" "= ONT2cleanDuplex")"
-  cat <<EOF
-ONTanalyzer $VERSION - nanopore pod5 data -> BLAST -> MEGAN, assemblies and trees; five modules that run alone or chained
+  WF_TABLE="$(printf '  %-33s %-26s %s\n' \
+    "$W_FULL" "pod5 -> .rma6" "= MEGANiseONT (alias: all)" \
+    "$W_CLEAN" "duplex BAM/FASTQ -> .rma6" "" \
+    "$W_ASM" "pod5 -> assemblies" "= GENOMiseONT" \
+    "$W_PHY" "pod5 -> alignment + trees" "= ONTrEase" \
+    "$W_BC" "pod5 -> clean reads" "= ONT2cleanDuplex")"
+  cat <<EOF2
+ONTanalyzer $VERSION - nanopore pod5 -> duplex reads -> clean reads -> BLAST + MEGAN, trees, assemblies
 
 USAGE
   ONTanalyzer <module|workflow> -i INPUT -o OUTDIR [options]
-  ONTanalyzer <module|workflow> --help        the options of that part only (see below)
+  ONTanalyzer <module|workflow> --help        options of that part only
 
-MODULES (each can be run on its own)
-  basecalling   pod5 folder -> duplex BAM per barcode (or for the whole run) + duplex count table
-  cleanreads    duplex BAM/FASTQ -> clean FASTQ + FASTA + report of the reads left after every step
-  MEGANise      FASTA/FASTQ -> blastn against a local database -> BLAST XML -> .rma6 files for MEGAN (reads per taxon)
-  TrEase        FASTA/FASTQ -> best BLAST hit of every read -> alignment -> trees (FastME, RAxML-NG, MrBayes)
-  GENOMise      FASTA/FASTQ -> removal of contaminant reads (minimap2 / BLAST + MEGAN) -> organelles -> Flye assembly -> QC
+MODULES (each can be run alone)
+  basecalling   pod5 folder -> duplex BAM per barcode
+  cleanreads    duplex BAM/FASTQ -> clean FASTQ + FASTA
+  MEGANise      reads -> blastn -> BLAST XML -> .rma6 files for MEGAN
+  TrEase        reads -> best BLAST hit -> alignment -> trees (FastME, RAxML-NG, MrBayes)
+  GENOMise      reads -> contaminant removal -> organelles -> Flye assembly -> QC
 
-WORKFLOWS (modules chained; the output of one is the input of the next) and the stand-alone packages with the same pipeline
+WORKFLOWS (modules chained; -i = input of the first module) and the stand-alone package with the same pipeline
 $WF_TABLE
-  The package names work as workflow names too:  ONTanalyzer MEGANiseONT -i pod5 -o out --kit ...
-  (the stand-alone packages are at https://github.com/ONT-sequence-analyses)
-  Run one as:  ONTanalyzer <workflow> -i INPUT -o OUTDIR ...        (-i = input of the FIRST module)
-  Other combinations: run the modules one after the other with the same -o (a module without -i reads the previous module's output).
-
-HELP FOR ONE PART  (lists only the options that part understands, plus the options every part understands)
-  ONTanalyzer basecalling --help             ONTanalyzer $W_FULL --help
-  ONTanalyzer cleanreads --help              ONTanalyzer $W_CLEAN --help
-  ONTanalyzer MEGANise --help                ONTanalyzer $W_ASM --help
-  ONTanalyzer TrEase --help                  ONTanalyzer $W_PHY --help
-  ONTanalyzer GENOMise --help                ONTanalyzer $W_BC --help
-  (the package names work too: ONTanalyzer ONT2cleanDuplex --help, MEGANiseONT, GENOMiseONT, ONTrEase)
-  ONTanalyzer --help-all                     every page one after the other
+  The package names work as workflow names, e.g. ONTanalyzer MEGANiseONT -i pod5 -o out --kit ...
+  Other chains: run the modules one after the other with the same -o.
 
 OTHER COMMANDS
-  check [module|workflow]   verify tools, GPU, databases    (default: everything)
-  report -o OUTDIR          rebuild the HTML report(s) of a finished run   (a report is written automatically at the end of every run)
-  workflows                 list the workflows
-  version
+  check [module|workflow]   verify tools, GPU, databases
+  report -o OUTDIR          rebuild the HTML report of a finished run
+  workflows | version
 
-OPTIONS EVERY MODULE AND WORKFLOW UNDERSTANDS
-  -i, --input PATH      input of the first module (what it must be: see the page of the module)
+GENERAL OPTIONS (every module and workflow)
+  -i, --input PATH      input of the first module
   -o, --outdir DIR      output folder
-  -n, --name NAME       run name used in file names (default: name of the output folder)
-  -c, --config FILE     config file (default: ./ONTanalyzer.conf, ~/.config/ONTanalyzer/ONTanalyzer.conf, <bundle>/config/ONTanalyzer.conf)
+  -n, --name NAME       run name (default: name of the output folder)
+  -c, --config FILE     config file
   -t, --threads N       threads (default: all cores)
-  --set KEY=VALUE       override any config setting for this run
+  --set KEY=VALUE       override a config setting for this run
   --no-report | --force | --dry-run
-  -h, --help            help (this page, or the page of the module / workflow it follows)     --option=value is accepted everywhere
+  -h, --help            this page, or the page of a module / workflow
 
-EXAMPLES
-  ONTanalyzer check
-  ONTanalyzer $W_FULL -i /data/run1/pod5 -o /data/results/run1 --kit SQK-NBD114-24 --blast-db /db/nt
-  ONTanalyzer cleanreads -i /data/run1/duplex_bams -o /data/results/run1 --kit SQK-NBD114-24
-  ONTanalyzer MEGANise -i /data/fasta -o /data/results/run1 --blast-db /db/nt
-  ONTanalyzer GENOMise -i /data/clean_reads.fastq -o /data/asm --contam-fasta contaminants.fasta --assemble-organelles --organelle-taxon Viridiplantae
-  ONTanalyzer report -o /data/results/run1
-EOF
+EXAMPLE
+  ONTanalyzer $W_FULL -i pod5 -o results --kit SQK-NBD114-24 --blast-db /db/nt
+
+More: ONTanalyzer <part> --help | --help-all | docs/ONTanalyzer_Manual.md
+Stand-alone packages: https://github.com/ONT-sequence-analyses
+EOF2
 }
 
 help_check() {

@@ -2,7 +2,7 @@
 
 Nanopore **pod5 → duplex reads → clean reads**, and from the clean reads **BLAST → MEGAN** (taxonomic classification of reads), **genome assembly** (GENOMise) or **phylogenetic placement of individual reads** (TrEase) — five modules. Each module runs on its own; five ready-made workflows chain them. **Nested input folders** are handled everywhere: every folder that holds the input files is analysed on its own, and a report with statistics, plots, result paths and the software used is written for every run.
 
-Repository: <https://github.com/ONT-sequence-analyses/ONTanalyzer> · **Version 1.0.1** — GENOMise can remove contaminant reads by a contaminant FASTA (minimap2) or by taxa (BLAST + MEGAN), see "Removing contaminant reads"
+Repository: <https://github.com/ONT-sequence-analyses/ONTanalyzer> · **Version 1.0.2** — shorter `--help` pages and a manual with tutorials (`docs/ONTanalyzer_Manual.md`); GENOMise can remove contaminant reads by a contaminant FASTA (minimap2) or by taxa (BLAST + MEGAN), see "Removing contaminant reads"
 
 ```bash
 git clone https://github.com/ONT-sequence-analyses/ONTanalyzer.git && cd ONTanalyzer
@@ -20,7 +20,9 @@ ONTanalyzer basecalling-cleanreads --help       # a workflow: one section per mo
 ONTanalyzer ONT2cleanDuplex --help              # the package names work as workflow names (MEGANiseONT, GENOMiseONT, ONTrEase)
 ONTanalyzer --help-all                          # every page, one after the other
 ```
-`-h` works in place of `--help`; `ONTanalyzer check --help`, `report --help` and `workflows --help` describe the other commands.
+`-h` works in place of `--help`; `ONTanalyzer check --help`, `report --help` and `workflows --help` describe the other commands. The aliases `--pod5`, `--bam`, `--fastq`, `--fasta`, `--xml`, `--xml-dir` (for `-i`), `--kit-name` (for `--kit`) and `--tree-methods` (for `--tree`) are accepted but not listed on the pages.
+
+**Manual with tutorials:** [`docs/ONTanalyzer_Manual.md`](docs/ONTanalyzer_Manual.md) — step-by-step tutorials for every module and workflow (whole pipelines, nested folders, BLAST + MEGAN, read placement on trees, assembly, contaminant removal, organelles, quality control, BLAST database, config and resume), a reference of all settings, and the complete detailed text of every help page.
 
 ## Which package do you need? ONTanalyzer and the stand-alone packages
 
@@ -104,7 +106,7 @@ A **unit** is any folder, at any depth, that directly holds the input files of t
 ## Read statistics (error-probability quality)
 The quality of a read is the **error-probability based** one: `Q = −10·log10( mean( 10^(−q/10) ) )` over the bases of the read; an arithmetic mean of Phred values is never used (a read with Q10 and Q20 bases is Q 12.6, not 15). The mean Q of a set of reads is calculated the same way over the reads (so poor reads weigh in, as they should). `cleanreads` filters with NanoFilt, whose `-q` check is also error-probability based — `ONTanalyzer check cleanreads` verifies this on your installed NanoFilt with a two-read test.
 
-For every unit a **read-statistics funnel** is written (`read_statistics.tsv`): reads, bases, mean read length, N50, mean and median read Q after every step of every module that ran (all reads of the barcode → duplex reads → cleanreads steps → reads sent to BLAST → reads with a BLAST hit → reads assigned to a taxon; GENOMise: input → after Bacteria/Archaea removal → after organelle removal → reads used for the assembly). Nested runs add `combined_read_statistics.tsv`.
+For every unit a **read-statistics funnel** is written (`read_statistics.tsv`): reads, bases, mean read length, N50, mean and median read Q after every step of every module that ran (all reads of the barcode → duplex reads → cleanreads steps → reads sent to BLAST → reads with a BLAST hit → reads assigned to a taxon; GENOMise: input → after removal of contaminant reads (FASTA, taxa) → after organelle removal → reads used for the assembly). Nested runs add `combined_read_statistics.tsv`.
 
 ## Report
 At the end of every run (and with `ONTanalyzer report -o OUTDIR` for a finished one; `--no-report` switches it off) a **detailed report** is written: `ONTanalyzer_report.html` (one self-contained file with the plots embedded) plus `report_tables/*.tsv` and `report_plots/*.png`. Sections depend on the modules that ran:
@@ -131,7 +133,7 @@ Nested runs get one report per unit plus `combined_report.html` with links.
 | `contamination/` | with `--contam-fasta` (`hits.paf`, `contaminant_read_ids.txt`, `contaminant_summary.tsv`) and `--contam-taxa` (`taxa/`: BLAST XML, MEGAN `.rma6`, `read_to_taxon.tsv`, `contaminant_read_ids.txt`, `contaminant_taxa.tsv`) |
 | `organelles/` | with `--assemble-organelles` |
 | `qc/` | QUAST, gfastats, Inspector, BUSCO and `qc_summary.tsv` |
-| `OUT/GENOMise_summary.tsv` | per sample: status, reads in / removed (contaminant FASTA, contaminant taxa, Bacteria+Archaea, organelles) / used, contigs, total length, largest contig, N50, circular contigs, mitochondrial and chloroplast contigs |
+| `OUT/GENOMise_summary.tsv` | per sample: status, reads in / removed (contaminant FASTA, contaminant taxa, organelles) / used, contigs, total length, largest contig, N50, circular contigs, mitochondrial and chloroplast contigs |
 
 * **Removing contaminant reads** (two ways, they can be combined; both run before everything else, in this order: contaminant FASTA, contaminant taxa, organelles). Every step is a row in `read_flow.tsv` and a column in `GENOMise_summary.tsv`.
 
@@ -211,7 +213,7 @@ ONTanalyzer installs programs, **not** databases (they are very large). You down
 
 ## Install
 ```bash
-tar xzf ONTanalyzer-1.0.1.tar.gz && cd ONTanalyzer      # or: git clone https://github.com/ONT-sequence-analyses/ONTanalyzer.git
+tar xzf ONTanalyzer-1.0.2.tar.gz && cd ONTanalyzer      # or: git clone https://github.com/ONT-sequence-analyses/ONTanalyzer.git
 ./install.sh --install-miniforge --link-bin ~/.local/bin
 ```
 For **every** program in the table at the top, `install.sh` first uses the executable you name (`--samtools-path`, `--mafft-path`, `--blast-path`, `--minimap2-path`, `--busco-path`, … — nothing is downloaded for it); everything else is installed: one conda environment in `tools/env` (python, matplotlib and every conda tool you did not name — a single solve), BUSCO in a second one (`tools/env_busco`), **pod5** with pip, **Dorado** and **MEGAN CE** from their official sites, **Porechop 0.2.4** from GitHub (built from source; needs `g++`). If conda is missing, fails, or does not provide a tool, that tool is downloaded and built/unpacked into `tools/<name>/` where a rule exists (samtools, CD-HIT, MAFFT, FastME, Flye, MrBayes from source — needs `make` and `g++` —, BLAST+, minimap2 and RAxML-NG as precompiled binaries, QUAST with pip; gfastats and Inspector need conda or `--gfastats-path` / `--inspector-path`). The path of **every** tool that ends up being used is written into `config/ONTanalyzer.conf` (`SAMTOOLS_BIN=…`, `MAFFT_BIN=…`, `BUSCO_ENV_BIN=…` …), then `ONTanalyzer check` runs. ONTanalyzer puts the configured executables on `PATH` itself. Download failures do not stop the installer; it lists them at the end, and the config is written even if the installer is interrupted. Examples:
@@ -265,9 +267,11 @@ Finished work is skipped on rerun (duplex BAMs, cleaned samples, complete BLAST 
 
 ## Important notes
 * **Which reads are blasted — the default differs by module.** `MEGANise` blasts a **random 10 %** of the reads (seed `--seed`, default 1); `TrEase` uses **all** reads. In both you can choose ONE subset: `--bestQ-percent N` (best N % by error-probability quality, FASTQ only), `--longest-percent N` or `--random-percent N`. Giving any of them — also `--random-percent 100` — replaces the default, so `ONTanalyzer MEGANise ... --random-percent 100` blasts all reads and `ONTanalyzer TrEase ... --random-percent 10` uses 10 %. The same can be set in the config (`RANDOM_PERCENT`, `LONGEST_PERCENT`, `BEST_Q_PERCENT`). The MEGAN count check always compares against the FASTA that was really blasted.
+* Dorado's exact trimming of barcodes/adapters in duplex reads is not documented in detail; check a small real run.
 * **MEGAN taxonomy without a mapping db:** `MEGANise` reads the accessions of all hits in the BLAST XML, asks the BLAST database for their TaxIDs (`blastdbcmd`), writes `03_MEGANise/acc2taxid.tsv` and calls blast2rma with `-s2t acc2taxid.tsv` (`--set MEGAN_TAXA_OPTION=-a2t` if your MEGAN version needs the accession option). `--blast-db` is required for `MEGANise`. `MEGAN_READS=short` selects short-read naive LCA.
 * After each import `MEGANise` runs `rma2info -i <sample>.rma6 -m -c2c Taxonomy -n true -s > <sample>.summary.txt` (`--set MEGAN_SUMMARY=0` switches it off).
 * Config search order: `-c FILE`, `$ONTANALYZER_CONFIG`, `./ONTanalyzer.conf`, `~/.config/ONTanalyzer/ONTanalyzer.conf`, `<bundle>/config/ONTanalyzer.conf`. Any setting: `--set KEY=VALUE`; `config/ONTanalyzer.conf.example` lists them all.
+* **What was tested:** the pipeline logic (file names, nested folders, resume, counts, statistics, reports, merging of support values, installer, uninstaller) with stand-in programs in `tests/mock_bin`. The real Dorado, BLAST+, MEGAN, Flye, minimap2, seqkit, QUAST, gfastats, Inspector, BUSCO, RAxML-NG and MrBayes, NCBI Entrez, and a GPU were **not** available to the tests — run `ONTanalyzer check` and a small real data set first.
 
 ## Tests
 ```bash
@@ -275,10 +279,14 @@ bash tests/run_tests.sh          # modules, workflows, resume, tool paths
 bash tests/test_features.sh      # nested folders, --flat/--pool, read statistics, reports, MEGAN counts, workflow aliases and removed old names
 bash tests/test_features2.sh     # GENOMise (organelles, NCBI references, QC, BUSCO), tree methods, merged support
 bash tests/test_help.sh          # --help pages of every module and workflow
+bash tests/test_manual.sh        # every ONTanalyzer command in the tutorials of docs/ONTanalyzer_Manual.md is accepted (--dry-run)
 bash tests/test_contam.sh        # GENOMise contaminant removal: --contam-fasta (minimap2 + seqkit) and --contam-taxa (BLAST + MEGAN)
 bash tests/test_installer.sh     # install.sh with a stand-in conda
 bash tests/test_uninstall.sh     # install.sh + uninstall.sh
 ```
+No GPU, network or real tools needed.
+
 ## Changes
+**1.0.2** — the `--help` pages are shorter (one line per option; the long explanations moved to the manual) and every page points to `docs/ONTanalyzer_Manual.md`, which has tutorials for all modules and workflows, a reference and the complete help text. No change of analysis behaviour. README: the read-statistics and `GENOMise_summary.tsv` descriptions no longer mention the removed Bacteria/Archaea step.
 **1.0.1** — GENOMise: removal of contaminant reads by `--contam-fasta` (minimap2 + seqkit; `--contam-min-mapq`, `--contam-min-identity`, `--contam-min-fraction`, `--keep-contam-reads`) or by `--contam-taxa` (BLAST of all reads + MEGAN assignment; `--taxdump`); two new columns in `GENOMise_summary.tsv`; seqkit is installed by `install.sh`. `--help` / `-h` for the whole program and for every module and workflow (`ONTanalyzer basecalling --help`, `ONTanalyzer basecalling-cleanreads --help`, `ONTanalyzer ONT2cleanDuplex --help`, …): a page lists only the options of that part, plus the options every part understands; `ONTanalyzer --help-all` prints every page. **Kraken2 is removed completely** (`--exclude-bacteria`, `--exclude-archaea`, `--kraken-db`, the installer step, the config keys and the `kraken/` result folder; `GENOMise_summary.tsv` has no `reads_removed_bacteria_archaea` column any more): use `--contam-taxa Bacteria,Archaea` (BLAST + MEGAN) or `--contam-fasta` instead.
 **1.0.0** — first public release.

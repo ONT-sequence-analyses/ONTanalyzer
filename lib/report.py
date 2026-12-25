@@ -23,7 +23,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stats as ST  # noqa: E402
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 MAX_SAMPLES_PLOT = 8
 
 
