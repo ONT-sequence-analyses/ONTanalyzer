@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of the two ways to remove contaminant reads in GENOMise (ONTanalyzer 1.0.2), with the stand-in programs of tests/mock_bin:
+# Tests of the two ways to remove contaminant reads in GENOMise (ONTanalyzer 1.0.3), with the stand-in programs of tests/mock_bin:
 #   --contam-fasta   minimap2 against a contaminant FASTA + seqkit grep -v
 #   --contam-taxa    blastn of all reads + MEGAN (blast2rma, rma2info -r2c) + removal of the reads assigned to the taxa or below
 # Real programs are not run; the stand-ins decide from the READ NAMES what the 'alignment' / 'MEGAN assignment' is.
@@ -44,8 +44,8 @@ fileq "^grep -v -f " "$T/sk_args.txt" "  seqkit grep -v -f ids"
 for n in cfull0 cfull3 cmulti0 cmulti1 cnoc0; do grep -qx "$n" "$P/contamination/contaminant_read_ids.txt" || bad "  $n not in contaminant_read_ids.txt"; done
 for n in cpart0 clow0 cmapq0 plant0; do grep -qx "$n" "$P/contamination/contaminant_read_ids.txt" && bad "  $n wrongly listed" || true; done
 [ "$(wc -l < "$P/contamination/contaminant_read_ids.txt")" = 8 ] && ok "  contaminant_read_ids.txt: partly matching / low identity / low MAPQ reads are kept" || bad "ids: $(wc -l < "$P/contamination/contaminant_read_ids.txt")"
-zcat "$P/reads_used_for_assembly.fasta.gz" | grep -q '^>cfull' && bad "contaminant read in the assembly input" || ok "  no contaminant read in the assembly input"
-zcat "$P/reads_used_for_assembly.fasta.gz" | grep -q '^>cpart0' && ok "  a read with only 30 % hits stays" || bad "cpart lost"
+zcat "$P/reads_used_for_assembly.fasta.gz" | grep '^>cfull' >/dev/null && bad "contaminant read in the assembly input" || ok "  no contaminant read in the assembly input"
+zcat "$P/reads_used_for_assembly.fasta.gz" | grep '^>cpart0' >/dev/null && ok "  a read with only 30 % hits stays" || bad "cpart lost"
 fileq "contam-fasta" "$P/read_flow.tsv" "  read_flow.tsv has the step"
 has "$P/contamination/contaminant_summary.tsv"; has "$P/contamination/hits.paf"; has "$T/f1/contamination/contaminants.mmi"
 awk -F'\t' '$1=="contamA"{exit !($2>=6)}' "$P/contamination/contaminant_summary.tsv" && ok "  per-contaminant table" || bad "summary: $(cat "$P/contamination/contaminant_summary.tsv")"
@@ -89,8 +89,8 @@ P="$T/t1/m"
 [ "$(S "$T/t1" reads_input)" = 27 ] && ok "  27 reads in" || bad "reads_input: $(cat "$T/t1/GENOMise_summary.tsv")"
 [ "$(S "$T/t1" reads_removed_contam_taxa)" = 4 ] && ok "  4 bacterial reads removed (archaea, human, 'cellular organisms' and unassigned reads stay)" || bad "removed: $(cat "$T/t1/GENOMise_summary.tsv")"
 [ "$(S "$T/t1" reads_used_for_assembly)" = 23 ] && ok "  23 reads assembled" || bad "reads used: $(S "$T/t1" reads_used_for_assembly)"
-zcat "$P/reads_used_for_assembly.fasta.gz" | grep -q '^>bact' && bad "bacterial read in the assembly input" || ok "  no bacterial read in the assembly input"
-zcat "$P/reads_used_for_assembly.fasta.gz" | grep -q '^>anc0' && zcat "$P/reads_used_for_assembly.fasta.gz" | grep -q '^>unk0' && ok "  reads assigned above the taxon, or not at all, stay" || bad "anc / unk lost"
+zcat "$P/reads_used_for_assembly.fasta.gz" | grep '^>bact' >/dev/null && bad "bacterial read in the assembly input" || ok "  no bacterial read in the assembly input"
+zcat "$P/reads_used_for_assembly.fasta.gz" | grep '^>anc0' >/dev/null && zcat "$P/reads_used_for_assembly.fasta.gz" | grep '^>unk0' >/dev/null && ok "  reads assigned above the taxon, or not at all, stay" || bad "anc / unk lost"
 fileq "contam-taxa" "$P/read_flow.tsv" "  read_flow.tsv has the step"
 has "$P/contamination/taxa/contaminant_read_ids.txt"; has "$P/contamination/taxa/contaminant_taxa.tsv"; has "$P/contamination/taxa/read_to_taxon.tsv"
 [ "$(grep -c . "$T/blast_args.txt")" -ge 1 ] && ok "  blastn was run on the reads" || bad "no blastn call"

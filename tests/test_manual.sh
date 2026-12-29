@@ -33,7 +33,7 @@ env = dict(os.environ); env["PATH"] = base + "/tests/mock_bin:" + env["PATH"]
 bad = n = 0
 for c in cmds:
     w = c.split()
-    if w[1] in ("check", "report", "workflows") or "--help" in w:
+    if w[1] in ("check", "report", "workflows", "MakeSyntax") or "--help" in w:
         continue
     full = c.replace("ONTanalyzer", base + "/bin/ONTanalyzer", 1)
     if "--dry-run" not in w: full += " --dry-run"

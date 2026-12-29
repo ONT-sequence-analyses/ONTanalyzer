@@ -31,7 +31,7 @@ canon() {
     all|meganiseont|"${W_FULL,,}") echo "$W_FULL";; "${W_CLEAN,,}") echo "$W_CLEAN";;
     genomiseont) echo "$W_ASM";; ontrease|"${W_PHY,,}") echo "$W_PHY";; ont2cleanduplex) echo "$W_BC";;
     "${W_ASM,,}") echo "$W_ASM";; "${W_BC,,}") echo "$W_BC";;
-    check|report|workflows|workflow|version|--version|help|-h|--help|--help-all|help-all) echo "${1,,}";;
+    check|report|workflows|workflow|makesyntax|version|--version|help|-h|--help|--help-all|help-all) echo "${1,,}";;
     *) echo "";;
   esac
 }
@@ -45,6 +45,13 @@ workflow_chain() {
     *) echo "";;
   esac
 }
+
+# MakeSyntax: write the command line(s) from a sentence (lib/makesyntax.py; offline, prints commands only)
+if [ $# -ge 1 ]; then
+  case "${1,,}" in
+    makesyntax) shift; exec python3 -I "$ONTANALYZER_HOME/lib/makesyntax.py" --prog "ONTanalyzer" --home "$ONTANALYZER_HOME" -- "$@";;
+  esac
+fi
 
 # --option=value  ->  --option value
 _args=()

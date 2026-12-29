@@ -191,7 +191,7 @@ done
 t "GENOMise runs on a FASTA"                 "$B" GENOMise -i "$T/one.fasta" -o "$T/a1" $C
 has "$T/a1/one/assembly.fasta"; has "$T/a1/GENOMise_summary.tsv"
 t "workflow list names the packages"         "$B" workflows
-for pk in MEGANiseONT GENOMiseONT ONTrEase ONT2cleanDuplex; do "$B" workflows | grep -q "= $pk" && ok "  workflows lists $pk" || bad "workflows lacks $pk"; done
+for pk in MEGANiseONT GENOMiseONT ONTrEase ONT2cleanDuplex; do "$B" workflows | grep "= $pk" >/dev/null && ok "  workflows lists $pk" || bad "workflows lacks $pk"; done
 t "alias GENOMiseONT = basecalling-cleanreads-GENOMise" "$B" GENOMiseONT -i "$T/pod5" -o "$T/a2" $K $C
 has "$T/a2/03_GENOMise/barcode01/assembly.fasta"
 t "alias ONT2cleanDuplex dry run"            "$B" ONT2cleanDuplex -i "$T/pod5" -o "$T/a3" $K $C --dry-run

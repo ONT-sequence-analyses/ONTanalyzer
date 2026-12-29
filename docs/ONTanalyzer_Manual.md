@@ -1,6 +1,6 @@
 # ONTanalyzer — Manual
 
-**Version 1.0.2** · nanopore **pod5 → duplex reads → clean reads → BLAST + MEGAN, read placement on trees, genome assembly**
+**Version 1.0.3** · nanopore **pod5 → duplex reads → clean reads → BLAST + MEGAN, read placement on trees, genome assembly**
 
 This manual has three parts.
 
@@ -35,6 +35,7 @@ In all examples `reads.fasta`, `pod5/`, `/db/nt` … are placeholders for your o
 18. Config file, `--set`, resume, `--force`, `--dry-run`
 19. Reading the results and rebuilding the report
 20. When something goes wrong
+21. Writing the command from a sentence: `MakeSyntax`
 
 ---
 
@@ -580,6 +581,103 @@ ONTanalyzer report -o results/run1
 | too many reads removed by `--contam-fasta` | raise `--contam-min-mapq`, `--contam-min-identity` or `--contam-min-fraction`; look at `contaminant_summary.tsv`; check that the contaminant FASTA does not contain your own organism |
 | BUSCO fails | usually no internet for the lineage download: use `--busco-download-path` with a folder that holds the dataset |
 | the report is missing | the run was started with `--no-report`, or it failed before the end: `ONTanalyzer report -o OUTDIR` |
+
+## 21. Writing the command from a sentence: `MakeSyntax`
+
+`ONTanalyzer MakeSyntax "…"` turns a sentence into the complete command line (or the few command lines) that do what you describe. It **prints commands only; it
+never runs anything**, and it works **offline** — there is no AI service behind it: it looks for the words people use for the options (typos are tolerated,
+`organnel` is understood), reads numbers (`2000`, `2 kb`, `q10`, `10q`, `>= 10`, `10 percent`, `32 threads`) and then checks what every command needs.
+**What is missing is asked for**, one question at a time, instead of printing an incomplete command. If you run it in a script (or add `--no-ask`), the open
+questions are printed together with the `--answer` options that answer them, and the exit status is 2.
+
+Example — the sentence says nothing about the organism's genus, the kit, the paths or the BLAST database:
+
+```bash
+ONTanalyzer MakeSyntax "fastq input, reads >= 2000 len >= 10q, bacterial remove and assembled organnel, then genome, organism is a oomycete" --no-ask
+```
+```text
+I understood:
+  goal                     assembly   ("assembled")
+  input kind               fastq   ("fastq")
+  minimum quality          Q10   ("10q")
+  minimum length           2000 bases   ("2000")
+  organelles               assemble first, separately   ("organnel")
+  contamination            remove Bacteria   ("bacterial")
+  organism                 oomycete   ("oomycete")
+
+I need 5 more answer(s) before I can give you a complete command:
+ 1. Which genus or species of oomycete? (NCBI name or TaxID - decides which organelle references are downloaded)
+      Enter = use the whole group 'Oomycota' (few close references)
+ 2. Where is the BLAST database (e.g. /db/nt)?  (needed to find the contaminant reads)
+ 3. Which sequencing kit was used?  (e.g. SQK-NBD114-24, SQK-LSK114; needed to trim adapters / barcodes)
+ 4. Path of the FASTQ file or folder?
+ 5. Name of the output folder?
+
+Rerun with the answers, e.g.:
+  ONTanalyzer MakeSyntax 'fastq input, reads >= 2000 len >= 10q, bacterial remove and assembled organnel, then genome, organism is a oomycete' --answer organelle_taxon=<...> --answer blast_db=<...> --answer kit=<...> --answer input=<...> --answer outdir=<...>
+(or run it in a terminal without --no-ask: it then asks the questions one by one)
+```
+
+Give the answers in advance (or answer the questions in the terminal when you do not use `--no-ask`):
+
+```bash
+ONTanalyzer MakeSyntax "fastq input, reads >= 2000 len >= 10q, bacterial remove and assembled organnel, then genome, organism is a oomycete" \
+    --answer organelle_taxon=Phytophthora \
+    --answer blast_db=/db/nt \
+    --answer kit=SQK-LSK114 \
+    --answer input=/data/run7/fastq \
+    --answer outdir=asm_run7
+```
+```text
+I understood:
+  goal                     assembly   ("assembled")
+  input kind               fastq   ("fastq")
+  minimum quality          Q10   ("10q")
+  minimum length           2000 bases   ("2000")
+  organelles               assemble first, separately   ("organnel")
+  contamination            remove Bacteria   ("bacterial")
+  organism                 oomycete   ("oomycete")
+
+Run these 2 commands one after the other (same output folder):
+
+  ONTanalyzer cleanreads -i /data/run7/fastq -o asm_run7 --kit SQK-LSK114 --min-len 2000 \
+        --min-q 10
+
+  ONTanalyzer GENOMise -o asm_run7 --blast-db /db/nt --contam-taxa Bacteria --assemble-organelles \
+        --organelle-taxon Phytophthora --busco-lineage stramenopiles_odb10
+
+What the options do:
+  --kit SQK-LSK114                   sequencing kit SQK-LSK114
+  --min-len 2000                     keep reads of at least 2000 bases
+  --min-q 10                         keep reads with an average quality of at least Q10
+  --blast-db /db/nt                  BLAST database /db/nt
+  --contam-taxa Bacteria             remove reads that BLAST + MEGAN assign to: Bacteria
+  --assemble-organelles              assemble mitochondria / plastids first, remove their reads, then assemble the rest
+  --organelle-taxon Phytophthora     download the RefSeq organelle references of Phytophthora
+  --busco-lineage stramenopiles_odb10 BUSCO lineage stramenopiles_odb10
+
+Why 2 commands: no workflow of ONTanalyzer covers all these steps. The later commands have no -i: each takes the output of the earlier one
+from the same output folder.
+Note: BUSCO lineage stramenopiles_odb10 was chosen from the organism (oomycete). Check the name with 'busco --list-datasets' for your BUSCO version, or delete the option to let BUSCO choose (auto-lineage).
+Note: no --taxdump: the taxonomy of the contaminant taxa is asked from NCBI online (needs internet). For an offline run add  --taxdump /path/to/taxdump
+
+Before running: 'ONTanalyzer check <module>' tests that the needed programs are installed (ONTanalyzer check cleanreads; ONTanalyzer check GENOMise); add --dry-run to any command to see the plan first.
+```
+
+Things to know
+
+* Every command is built only from the options of **this** package; words it does not use are listed under "Words not used", so nothing is silently ignored.
+* When no single workflow of the package covers everything the sentence asks for, the output is **several commands for the same output folder**, run one
+  after the other; the later ones have no `-i` and take the result of the earlier one.
+* `--verify` runs every printed command with `--dry-run` through the real program (needs the programs of the package, nothing is analysed) and stops with status 4
+  if one of them is not accepted. `--save FILE` also writes the commands to a shell script. `--quiet` prints only the commands.
+* Taught phrases: when it does not know a word you use, `--teach "PHRASE" --means "WHAT"` remembers it for you (`--means` is a list of options of this package, e.g.
+  `"--contam-taxa Bacteria"`, or `concept:NAME`); `--phrasebook` lists the taught phrases and the concepts; `--forget "PHRASE"` removes one. Your phrasebook is
+  `~/.config/ONTanalyzer/makesyntax_phrases.tsv`; `config/makesyntax_phrases.tsv` in the package folder (create it, same format) is shared with the whole lab.
+* Names that come from the organism (the BUSCO lineage, the taxon for the organelle references) are suggestions: check the BUSCO lineage with
+  `busco --list-datasets` for the version you installed, or delete the option to let BUSCO choose.
+* The explanation under "What the options do" and the notes are part of the output: read them before you run the commands, and run `ONTanalyzer check` for the modules
+  used.
 
 ---
 
@@ -1536,3 +1634,37 @@ EXAMPLES
   ONTanalyzer basecalling-cleanreads -i /data/run1/pod5 -o /data/results/run1 --kit SQK-NBD114-24
 ```
 
+## `ONTanalyzer MakeSyntax --help`
+
+```text
+ONTanalyzer MakeSyntax - write the complete command line(s) from a sentence
+
+USAGE
+  ONTanalyzer MakeSyntax "what you want to do" [options]
+
+EXAMPLES
+  ONTanalyzer MakeSyntax "fastq input, reads >= 2000 len >= 10q, bacterial remove and assembled organnel, then genome, organism is a oomycete"
+  ONTanalyzer MakeSyntax "pod5 folder /data/run7/pod5, kit SQK-NBD114-24, which species are in my sample"
+  ONTanalyzer MakeSyntax "make a phylogenetic tree with fastme and raxml from /data/reads.fasta, 10 percent random reads"
+
+What is missing is ASKED (one question at a time in a terminal); in a script the open questions are printed instead.
+Only commands are printed - nothing is run.
+
+OPTIONS
+  --answer KEY=VALUE   answer a question in advance (the key is printed with every question); repeatable
+  --ask                always ask on standard input (for pipes and tests)
+  --no-ask             never ask: print the open questions and exit with status 2
+  --quiet              print only the command(s)
+  --save FILE          also write the command(s) to a shell script
+  --verify             test every command with --dry-run (needs the tools of the package; nothing is run)
+  --teach "PHRASE" --means "WHAT"   teach a phrase: WHAT = options of this package (e.g. "--contam-taxa Bacteria")
+                                     or concept:NAME (a synonym of a built-in concept, e.g. concept:contam_cue)
+  --forget "PHRASE"    remove a taught phrase
+  --phrasebook         list the taught phrases and the concepts that can be taught
+  -h, --help           this page
+
+Exit status: 0 = commands printed | 2 = questions are open | 3 = not possible / nothing understood
+
+Phrasebook: /tmp/msdocla6u0xrd/.config/ONTanalyzer/makesyntax_phrases.tsv  (yours)   and  config/makesyntax_phrases.tsv in the package (shared with the lab).
+Words it did not use are listed, and written to makesyntax_unrecognised.log next to your phrasebook - teach them with --teach.
+```
